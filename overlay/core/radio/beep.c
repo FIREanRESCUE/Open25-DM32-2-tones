@@ -39,6 +39,8 @@ static const beep_seg_t p_emergency[] = { { 1500, 160 }, { 900, 160 }, { 1500, 1
 static const beep_seg_t p_message[] = { { 1000, 60 }, { 0, 30 }, { 1300, 60 }, { 0, 30 }, { 1700, 90 } };
 // Two rising notes: back on the trunked system
 static const beep_seg_t p_system_back[] = { { 1000, 60 }, { 0, 60 }, { 1400, 60 } };
+// Three high beeps, unlike the emergency warble or the message chime: a Quick Call II page
+static const beep_seg_t p_page[] = { { 1760, 140 }, { 0, 70 }, { 1760, 140 }, { 0, 70 }, { 1760, 140 }, { 0, 70 } };
 // The speaker test (tests/hil/test_speaker.py): silence with the route up (a pop or a click there is the route's, not
 // the sweep's), the sweep, a short tail
 static const beep_seg_t p_sweep[] = { { 0, 400 }, { BEEP_HZ_SWEEP, 4000 }, { 0, 200 } };
@@ -62,6 +64,7 @@ static const struct {
 	[BEEP_TX_PERMIT_SHORT] = PAT(p_permit_short),
 	[BEEP_SWEEP] = PAT(p_sweep),
 	[BEEP_SYSTEM_BACK] = PAT(p_system_back),
+	[BEEP_PAGE] = PAT(p_page),
 };
 
 // One period of a sine, Q15

@@ -31,6 +31,9 @@
 #endif
 #include "radio/beep.h"	// beep_t (beep_play only with CONFIG_BEEP)
 #include "radio/sigtone.h"
+#if CONFIG_QCII
+#include "radio/qcii.h"
+#endif
 #include "radio/vibe.h"	// vibe_t (vibe_play only with CONFIG_VIBRATE)
 #include "radio/p25_tx_policy.h"
 #include "radio/tx_limit.h"	// the test TX limit (radio-features.md 3.1)
@@ -654,7 +657,12 @@ static void outputs(radio_sm_t *sm)
 {
 	bool tx = sm->view.state == RS_TX;
 	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch);
-	bool open = !tx && fm && (sm->view.monitor || sm->view.state == RS_RX || (sm->view.state == RS_TX_DENIED && sm->deny_rx));
+	bool page_hold = false;
+#if CONFIG_QCII
+	page_hold = qcii_hold_open(sm->led_now);
+#endif
+	bool open = !tx && fm && (sm->view.monitor || sm->view.state == RS_RX ||
+		(sm->view.state == RS_TX_DENIED && sm->deny_rx) || page_hold);
 	bool green = open;
 #if CONFIG_P25
 	if (sm->view.ch.mode == RADIO_MODE_P25 && !tx && sm->view.state == RS_RX &&
@@ -8819,6 +8827,83 @@ static void battery_poll(radio_sm_t *sm, uint32_t now_ms)
 	}
 }
 
+#if CONFIG_QCII
+static bool page_audio;
+static uint32_t page_hz;
+
+static bool page_want(const radio_sm_t *sm)
+{
+	if (!qcii_active())
+		return false;
+	if (sm->view.ch.mode != RADIO_MODE_FM || sm->hotspot || parked(&sm->view.ch))
+		return false;
+	if (sm->view.state == RS_TX)
+		return false;
+#if CONFIG_SCAN
+	if (scan_on(&sm->scan))
+		return false;
+#endif
+#if CONFIG_APRS_AFSK
+	if (sm->aprs_phase != APRS_RF_OFF)
+		return false;
+#endif
+	return true;
+}
+
+static void page_sync(uint32_t now_ms)
+{
+	static uint8_t loaded;
+	if (!loaded) {
+		settings_read(&st_copy);
+		qcii_program_load(st_copy.qcii_on, st_copy.qcii);
+		loaded = 1;
+	}
+	qcii_program_apply();
+	if (qcii_program_dirty()) {
+		uint8_t on, seq;
+		qcii_slot_t slots[QCII_SLOTS];
+		settings_t *w;
+		seq = qcii_program_capture(&on, slots);
+		w = settings_begin();
+		w->qcii_on = on;
+		memcpy(w->qcii, slots, sizeof w->qcii);
+		settings_end(now_ms);
+		qcii_program_stored(seq);
+	}
+}
+
+static void page_service(radio_sm_t *sm, uint32_t now_ms)
+{
+	bool want;
+	page_sync(now_ms);
+	want = page_want(sm);
+	if (!want || sm->view.ch.rx_hz != page_hz) {
+		qcii_reset();
+		page_hz = sm->view.ch.rx_hz;
+		if (page_audio) {
+			qcii_audio_stop();
+			page_audio = false;
+		}
+	}
+	if (!want)
+		return;
+	if (!page_audio) {
+		page_audio = qcii_audio_start();
+		qcii_reset();
+	}
+	if (!page_audio)
+		return;
+	for (;;) {
+		int16_t buf[256];
+		uint16_t n = qcii_audio_read(buf, 256);
+		if (n == 0)
+			break;
+		if (qcii_feed(buf, n, now_ms) >= 0)
+			beep(sm, BEEP_PAGE);
+	}
+}
+#endif
+
 #if CONFIG_BATTERY_SAVE
 static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
 {
@@ -8829,6 +8914,11 @@ static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
 #if CONFIG_APRS_AFSK
 	if (sm->aprs_phase != APRS_RF_OFF || aprs_rf_pending() || aprs_rx_listening()) {
 		return false;	// a sleeping receiver misses packets
+	}
+#endif
+#if CONFIG_QCII
+	if (page_want(sm)) {
+		return false;	// a sleeping receiver misses the page
 	}
 #endif
 #if CONFIG_SCAN
@@ -9007,6 +9097,9 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 	}
 	follow_volume(sm);
 	battery_poll(sm, now_ms);
+#if CONFIG_QCII
+	page_service(sm, now_ms);	// before battery saving: a page needs the receiver awake, and early returns still reset it
+#endif
 #if CONFIG_BEEP
 	bool shared = voice_streaming();
 	if (sm->beep_due != BEEP_NONE && (int32_t)(now_ms - sm->beep_due_ms) >= 0) {

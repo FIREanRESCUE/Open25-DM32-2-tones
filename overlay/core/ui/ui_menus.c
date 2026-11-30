@@ -5,6 +5,7 @@
 // actions on a station, Contacts, Messages, Recent, Channels, Tools, Settings grouped by intent, the talk target
 // picker, information pages and the one confirmation (factory reset, P7).
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "board.h"
 #include "ui_nav.h"
@@ -25,6 +26,7 @@
 #include "hal_time.h"
 #include "radio/tones.h"
 #include "radio/sigtone.h"
+#include "radio/qcii.h"
 #include "radio/mic_gain.h"
 #include "radio/ref_trim.h"
 #include "radio/radio_am.h"
@@ -6262,7 +6264,7 @@ void ui_crash_tick(uint32_t now_ms)
 // Every tool keeps its number on every radio and build, so a key path (OK 6 7: Diagnostics; tests/hil/test_ui.py and the
 // user guide) is the same everywhere. The one a radio may not have (Battery) is last, so no radio has a gap; a build
 // without diagnostics skips 7
-enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER, T_COUNT };
+enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER, T_PAGE, T_COUNT };
 
 // A tool this build or radio doesn't have is left out of the list (Battery, Supply on a radio that measures its DC
 // input instead, is left out where the radio measures neither)
@@ -6273,7 +6275,7 @@ static bool tool_shown(uint16_t i)
 		return offer_waiting();	// 0 on the keypad: only while another radio's zone waits
 #endif
 	return (i != T_DIAG || CONFIG_DIAG) && (i != T_BATTERY || board_volts() != BOARD_VOLTS_NONE) &&
-	       i != T_ZONE_OFFER;
+	       (i != T_PAGE || CONFIG_QCII) && i != T_ZONE_OFFER;
 }
 
 static uint16_t tools_last;	// the highest tool's number, found on each count (the list counts before the hint)
@@ -6320,7 +6322,7 @@ static void tools_item(uint16_t row, ui_item_t *it)
 		TRN(TITLE_HOTSPOT, "Hotspot"), TRN(TOOLS_ROW_USB_NETWORK, "USB network"),
 		TRN(TOOLS_ROW_SFR, "Single-freq repeater"), TRN(TITLE_ROAMING, "Roaming"),
 		TRN(TITLE_DIAGNOSTICS, "Diagnostics"), TRX(WORD_APRS, "APRS"), TRN(TITLE_BATTERY, "Battery"),
-		TRN(TOOLS_ROW_SHARES_RECEIVED, "Zones/Chs Received") };
+		TRN(TOOLS_ROW_SHARES_RECEIVED, "Zones/Chs Received"), TRN(TOOLS_ROW_FIRE_PAGE, "Fire page") };
 	uint16_t i = tools_row(row);
 	if (i >= T_COUNT)
 		return;
@@ -6421,6 +6423,7 @@ static void tools_select(uint16_t row, bool hold)
 	case T_ROAM: ui_push(SCR_ROAM, 0); break;
 	case T_APRS: ui_push(SCR_APRS, 0); break;
 	case T_ZONE_OFFER: ui_push(SCR_OFFER, 0); break;
+	case T_PAGE: ui_push(SCR_PAGE, 0); break;
 	default: break;
 	}
 }
@@ -6430,6 +6433,166 @@ static const ui_scr_def_t tools_screen = {
 	.hint_fn = tools_hint,
 	.count = tools_count, .item = tools_item, .select = tools_select,
 };
+
+// ======================= Fire page (Quick Call II, receive only) =======================
+
+#if CONFIG_QCII
+static uint8_t page_slot(void)
+{
+	uint16_t arg = ui_frame()->arg;
+	if (arg == 0 || arg > QCII_SLOTS)
+		return 0xFF;
+	return (uint8_t)(arg - 1u);
+}
+
+static void page_freqs(uint8_t index, char *buf, size_t n)
+{
+	qcii_freq_text(index, buf, n);
+}
+
+static uint16_t page_count(void)
+{
+	return page_slot() == 0xFF ? (uint16_t)(1u + QCII_SLOTS) : 5u;
+}
+
+static void page_item(uint16_t row, ui_item_t *it)
+{
+	uint8_t on, slot = page_slot();
+	qcii_slot_t slots[QCII_SLOTS];
+	char fa[16], fb[16];
+	const uint8_t *groups = qcii_group_ids();
+
+	qcii_program_get(&on, slots);
+	if (slot == 0xFF) {
+		if (row == 0) {
+			str_copy(it->label, sizeof it->label, TR(KEYFN_VALUE_MONITOR, "Monitor"));
+			str_copy(it->value, sizeof it->value, on ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off"));
+		} else if (row <= QCII_SLOTS) {
+			qcii_slot_t *s = &slots[row - 1u];
+			snprintf(it->label, sizeof it->label, "%s %u", TR(PAGE_WORD_SLOT, "Slot"), (unsigned)row);
+			page_freqs(s->a, fa, sizeof fa);
+			page_freqs(s->b, fb, sizeof fb);
+			if (s->kind == QCII_LONG || (s->kind == QCII_TWO && s->a == s->b))
+				snprintf(it->value, sizeof it->value, "%s %s", TR(PAGE_VALUE_LONG, "Long"), fa);
+			else if (s->kind == QCII_TWO)
+				snprintf(it->value, sizeof it->value, "%s / %s", fa, fb);
+			else
+				str_copy(it->value, sizeof it->value, TR(VALUE_OFF, "Off"));
+		}
+		item_num(it, (uint16_t)(row + 1u));
+		return;
+	}
+	{
+		qcii_slot_t *s = &slots[slot];
+		uint8_t ga = s->a / 10u, ka = s->a % 10u, gb = s->b / 10u, kb = s->b % 10u;
+		if (ga >= QCII_GROUPS)
+			ga = 0;
+		if (gb >= QCII_GROUPS)
+			gb = 0;
+		page_freqs(qcii_tone(ga, ka), fa, sizeof fa);
+		page_freqs(qcii_tone(gb, kb), fb, sizeof fb);
+		switch (row) {
+		case 0:
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TYPE, "Type"));
+			str_copy(it->value, sizeof it->value, s->kind == QCII_TWO ? TR(PAGE_VALUE_TWO, "2-tone") :
+				s->kind == QCII_LONG ? TR(PAGE_VALUE_LONG, "Long") : TR(VALUE_OFF, "Off"));
+			break;
+		case 1:
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_FIRST, "First"));
+			snprintf(it->value, sizeof it->value, "G%u  %s", (unsigned)groups[ga], fa);
+			break;
+		case 2:
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_FIRST_CODE, "First code"));
+			snprintf(it->value, sizeof it->value, "%u  %s", (unsigned)ka, fa);
+			break;
+		case 3:
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_SECOND, "Second"));
+			snprintf(it->value, sizeof it->value, "G%u  %s", (unsigned)groups[gb], fb);
+			if (s->kind == QCII_LONG)
+				it->flags |= UI_ITEM_DIM;
+			break;
+		default:
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_SECOND_CODE, "Second code"));
+			snprintf(it->value, sizeof it->value, "%u  %s", (unsigned)kb, fb);
+			if (s->kind == QCII_LONG)
+				it->flags |= UI_ITEM_DIM;
+			break;
+		}
+		item_num(it, (uint16_t)(row + 1u));
+	}
+}
+
+static void page_select(uint16_t row, bool hold)
+{
+	uint8_t on, slot = page_slot();
+	qcii_slot_t slots[QCII_SLOTS];
+	(void)hold;
+	qcii_program_get(&on, slots);
+	if (slot == 0xFF) {
+		if (row == 0) {
+			qcii_program_set(!on, slots);
+			ui_dirty();
+		} else if (row <= QCII_SLOTS) {
+			ui_push(SCR_PAGE, row);
+		}
+		return;
+	}
+	{
+		qcii_slot_t *s = &slots[slot];
+		uint8_t ga = s->a / 10u, ka = s->a % 10u, gb = s->b / 10u, kb = s->b % 10u;
+		if (ga >= QCII_GROUPS)
+			ga = ka = 0;
+		if (gb >= QCII_GROUPS)
+			gb = kb = 0;
+		if ((row == 3 || row == 4) && s->kind == QCII_LONG) {
+			ui_toast(TR(PAGE_LONG_USES_FIRST, "A long tone holds the first tone"));
+			return;
+		}
+		switch (row) {
+		case 0:
+			s->kind = s->kind == QCII_OFF ? QCII_TWO : s->kind == QCII_TWO ? QCII_LONG : QCII_OFF;
+			break;
+		case 1:
+			s->a = qcii_tone((uint8_t)((ga + 1u) % QCII_GROUPS), ka);
+			break;
+		case 2:
+			s->a = qcii_tone(ga, (uint8_t)((ka + 1u) % 10u));
+			break;
+		case 3:
+			s->b = qcii_tone((uint8_t)((gb + 1u) % QCII_GROUPS), kb);
+			break;
+		default:
+			s->b = qcii_tone(gb, (uint8_t)((kb + 1u) % 10u));
+			break;
+		}
+		qcii_program_set(on, slots);
+		ui_dirty();
+	}
+}
+
+static const char *page_title(void)
+{
+	static char buf[24];
+	uint8_t slot = page_slot();
+	if (slot == 0xFF)
+		return NULL;
+	snprintf(buf, sizeof buf, "%s %u", TR(PAGE_WORD_SLOT, "Slot"), (unsigned)slot + 1u);
+	return buf;
+}
+
+static const char *page_body(void)
+{
+	if (page_slot() != 0xFF)
+		return NULL;
+	return TR(PAGE_BODY, "FM only. A match plays an alert and opens the speaker.");
+}
+
+static const ui_scr_def_t page_screen = {
+	.name = "fire-page", .flags = SF_LIST | SF_NUMBERED, .prefix = TRN(TOOLS_ROW_FIRE_PAGE, "Fire page"),
+	.hint = TRN(PAGE_HINT, "OK changes  Back"),
+	.count = page_count, .item = page_item, .select = page_select, .title = page_title, .body = page_body,
+};
+#endif
 
 // ======================= Settings by intent (information-architecture.md 6) =======================
 // CONFIG_UI_SETTINGS=n leaves the whole menu out (the settings keep their stored values; qdmr sets them)
@@ -8115,5 +8278,8 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 #if CONFIG_DUAL_WATCH
 	[SCR_DUAL] = &ui_dual_screen, [SCR_DUAL_PICK] = &ui_dual_pick_screen,
 	[SCR_DUAL_ZONE] = &ui_dual_zone_screen,
+#endif
+#if CONFIG_QCII
+	[SCR_PAGE] = &page_screen,
 #endif
 };

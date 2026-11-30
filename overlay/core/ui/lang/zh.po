@@ -3435,6 +3435,11 @@ msgid "Zones/Chs Received"
 msgstr "收到的区域/信道"
 
 #: core/ui/ui_menus.c
+msgctxt "TOOLS_ROW_FIRE_PAGE"
+msgid "Fire page"
+msgstr "报警"
+
+#: core/ui/ui_menus.c
 msgctxt "WORD_DUAL_WATCH"
 msgid "Dual watch"
 msgstr "双守候"
@@ -3448,6 +3453,66 @@ msgstr "网络"
 msgctxt "TOOLS_VALUE_USB_SERIAL"
 msgid "Serial"
 msgstr "串口"
+
+#: core/ui/ui_menus.c
+msgctxt "KEYFN_VALUE_MONITOR"
+msgid "Monitor"
+msgstr "监听"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_WORD_SLOT"
+msgid "Slot"
+msgstr "位"
+
+#: core/ui/ui_menus.c core/ui/ui_screens.c
+msgctxt "PAGE_VALUE_LONG"
+msgid "Long"
+msgstr "长音"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TYPE"
+msgid "Type"
+msgstr "类型"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_VALUE_TWO"
+msgid "2-tone"
+msgstr "双音"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_FIRST"
+msgid "First"
+msgstr "第一"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_FIRST_CODE"
+msgid "First code"
+msgstr "第一码"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_SECOND"
+msgid "Second"
+msgstr "另一"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_SECOND_CODE"
+msgid "Second code"
+msgstr "另一码"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_LONG_USES_FIRST"
+msgid "A long tone holds the first tone"
+msgstr "长音只用第一音"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_BODY"
+msgid "FM only. A match plays an alert and opens the speaker."
+msgstr "仅 FM。匹配后播放警报，打开声音。"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_HINT"
+msgid "OK changes  Back"
+msgstr "OK 改  返回"
 
 #: core/ui/ui_menus.c
 msgctxt "SET_VALUE_BACKLIGHT_10S_DIM"
@@ -3553,11 +3618,6 @@ msgstr "15 分钟"
 msgctxt "KEYFN_VALUE_NOTHING"
 msgid "Nothing"
 msgstr "无"
-
-#: core/ui/ui_menus.c
-msgctxt "KEYFN_VALUE_MONITOR"
-msgid "Monitor"
-msgstr "监听"
 
 #: core/ui/ui_menus.c
 msgctxt "KEYFN_VALUE_TALK_TARGET"
@@ -4953,6 +5013,11 @@ msgstr "其他通话组：不播放"
 msgctxt "CALL_HINT_MON_DMON"
 msgid "MON: digital monitor"
 msgstr "MON：数字监听"
+
+#: core/ui/ui_screens.c
+msgctxt "ACTIVITY_PAGE"
+msgid "Page "
+msgstr "警报 "
 
 #: core/ui/ui_screens.c
 msgctxt "ACTIVITY_STATE_SQUELCH_OPEN"

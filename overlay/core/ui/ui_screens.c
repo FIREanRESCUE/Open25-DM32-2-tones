@@ -11,6 +11,9 @@
 #include "ui_svc.h"
 #include "cjk_font.h"	// CJK_FONT_H: the line height a CJK language needs (CONFIG_LANG_ZH)
 #include "config.h"
+#if CONFIG_QCII
+#include "radio/qcii.h"
+#endif
 #include "hostlink/build_info.h"
 #if CONFIG_PRODUCT_CLASSIC && !defined(BUILD_PRODUCT_UI_EDITION)
 #define BUILD_PRODUCT_UI_EDITION "CLASSIC"
@@ -2113,6 +2116,32 @@ static void air_call_line(const air_call_t *c, const font_t *f, int y)
 }
 #endif
 
+#if CONFIG_QCII
+static bool page_line(char *buf, size_t n, uint32_t now)
+{
+	qcii_alert_t a;
+	char fa[16], fb[16];
+	sbuf_t b;
+
+	if (!qcii_alert_get(&a, now))
+		return false;
+	qcii_freq_text(a.a, fa, sizeof fa);
+	sb_init(&b, buf, n);
+	sb_str(&b, TR(ACTIVITY_PAGE, "Page "));
+	if (a.kind == QCII_LONG) {
+		sb_str(&b, TR(PAGE_VALUE_LONG, "Long"));
+		sb_chr(&b, ' ');
+		sb_str(&b, fa);
+	} else {
+		qcii_freq_text(a.b, fb, sizeof fb);
+		sb_str(&b, fa);
+		sb_str(&b, " / ");
+		sb_str(&b, fb);
+	}
+	return true;
+}
+#endif
+
 static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 {
 	const ui_layout_t *L = &ui_layout;
@@ -2124,13 +2153,23 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 		big = sm;
 	int y2 = y + big->h;
 	char buf[96], fit[48];
+	char page[64];
+	bool paged = false;
 	sbuf_t b;
+#if CONFIG_QCII
+	paged = page_line(page, sizeof page, s->now_ms);
+#endif
 	sb_init(&b, buf, sizeof buf);
 
 	// The monitor open on a quiet channel shows the meter too: what the receiver hears with nothing to open the squelch
 	bool meter = v->state == RS_RX || (v->state == RS_IDLE && v->monitor && v->ch.mode != RADIO_MODE_DMR);
 	switch (meter ? RS_RX : v->state) {
 	case RS_RX: {
+		if (paged && !two) {
+			gfx_text_fit(sm, page, w, fit, sizeof fit);
+			gfx_text(sm, 0, y, fit, ui_col.warn);
+			break;
+		}
 #if CONFIG_AIR
 		air_call_t ac;
 		bool air_rx = air_call(v, &ac);
@@ -2152,6 +2191,11 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 			break;
 		}
 #endif
+		if (paged) {
+			gfx_text_fit(sm, page, w, fit, sizeof fit);
+			gfx_text(sm, 0, y2, fit, ui_col.warn);
+			break;
+		}
 		gfx_text(sm, 0, y2, v->monitor ? TR(ACTIVITY_STATE_SQUELCH_OPEN, "Squelch open") :
 			TR(STATE_RECEIVING, "Receiving"), ui_col.rx);
 		break;
@@ -2225,6 +2269,12 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 			break;
 		}
 #endif
+		if (paged) {
+			gfx_text_fit(sm, page, w, fit, sizeof fit);
+			y += (L->activity_h - sm->h) / 2;
+			gfx_text(sm, 0, y, fit, ui_col.warn);
+			break;
+		}
 		if (v->last_rx_ms) {
 			sb_str(&b, TR(ACTIVITY_BODY_LAST, "Last activity "));
 			sb_age(&b, s->now_ms - v->last_rx_ms);

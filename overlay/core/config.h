@@ -16,6 +16,10 @@
 #ifndef CONFIG_FM
 #define CONFIG_FM			1
 #endif
+// Quick Call II two-tone and long-tone receive alert (core/radio/qcii.c). Needs FM. Receive only.
+#ifndef CONFIG_QCII
+#define CONFIG_QCII			CONFIG_FM
+#endif
 #ifndef CONFIG_SUBTONE
 #define CONFIG_SUBTONE			1
 #endif
@@ -541,7 +545,7 @@
 #if (CONFIG_VFO_FM && !(CONFIG_VFO && CONFIG_FM)) || (CONFIG_VFO_DMR && !(CONFIG_VFO && CONFIG_DMR))
 #error "a VFO kind is on without CONFIG_VFO or its mode"
 #endif
-#if (CONFIG_FM_TX_TONES || CONFIG_DTMF || CONFIG_VOX || CONFIG_BATTERY_SAVE || CONFIG_AM_RX) && !CONFIG_FM
+#if (CONFIG_FM_TX_TONES || CONFIG_DTMF || CONFIG_VOX || CONFIG_BATTERY_SAVE || CONFIG_AM_RX || CONFIG_QCII) && !CONFIG_FM
 #error "an FM feature is on without CONFIG_FM"
 #endif
 #if CONFIG_AUDIO_PROBE && !(CONFIG_DEBUGLINK && CONFIG_DMR)

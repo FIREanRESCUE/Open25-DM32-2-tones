@@ -15,6 +15,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "radio/qcii.h"
 
 #define SETTINGS_LAYOUT		1	// bumped only when a field changes meaning or moves (old records then reset)
 #define SETTINGS_SAVE_DELAY_MS	2000
@@ -253,6 +254,11 @@ typedef struct {
 	uint8_t sig_dmr[3];
 	uint8_t sig_fm[3];
 	uint8_t reserved11[2];		// 0
+	// Quick Call II receive alert (core/radio/qcii.h), appended so an older record reads it as off.
+	// The radio only listens: nothing here is transmitted. qcii_on 0 = monitor off.
+	uint8_t qcii_on;
+	qcii_slot_t qcii[QCII_SLOTS];
+	uint8_t qcii_pad[3];		// settings_t stays a multiple of 4
 } settings_t;
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size

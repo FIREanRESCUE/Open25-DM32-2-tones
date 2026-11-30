@@ -3433,6 +3433,11 @@ msgid "Zones/Chs Received"
 msgstr "Zone/Can. ricevuti"
 
 #: core/ui/ui_menus.c
+msgctxt "TOOLS_ROW_FIRE_PAGE"
+msgid "Fire page"
+msgstr "Avviso vigili"
+
+#: core/ui/ui_menus.c
 msgctxt "WORD_DUAL_WATCH"
 msgid "Dual watch"
 msgstr "Doppio ascolto"
@@ -3446,6 +3451,66 @@ msgstr "Rete"
 msgctxt "TOOLS_VALUE_USB_SERIAL"
 msgid "Serial"
 msgstr "Seriale"
+
+#: core/ui/ui_menus.c
+msgctxt "KEYFN_VALUE_MONITOR"
+msgid "Monitor"
+msgstr "Monitor"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_WORD_SLOT"
+msgid "Slot"
+msgstr "Memoria"
+
+#: core/ui/ui_menus.c core/ui/ui_screens.c
+msgctxt "PAGE_VALUE_LONG"
+msgid "Long"
+msgstr "Lungo"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TYPE"
+msgid "Type"
+msgstr "Tipo"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_VALUE_TWO"
+msgid "2-tone"
+msgstr "2 toni"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_FIRST"
+msgid "First"
+msgstr "Prima"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_FIRST_CODE"
+msgid "First code"
+msgstr "Primo codice"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_SECOND"
+msgid "Second"
+msgstr "Secondo"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_SECOND_CODE"
+msgid "Second code"
+msgstr "Secondo codice"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_LONG_USES_FIRST"
+msgid "A long tone holds the first tone"
+msgstr "Un tono lungo tiene il primo"
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_BODY"
+msgid "FM only. A match plays an alert and opens the speaker."
+msgstr "Solo FM. Una corrispondenza suona un avviso e apre l'altoparlante."
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_HINT"
+msgid "OK changes  Back"
+msgstr "OK cambia  Indietro"
 
 #: core/ui/ui_menus.c
 msgctxt "SET_VALUE_BACKLIGHT_10S_DIM"
@@ -3551,11 +3616,6 @@ msgstr "15 min"
 msgctxt "KEYFN_VALUE_NOTHING"
 msgid "Nothing"
 msgstr "Niente"
-
-#: core/ui/ui_menus.c
-msgctxt "KEYFN_VALUE_MONITOR"
-msgid "Monitor"
-msgstr "Monitor"
 
 #: core/ui/ui_menus.c
 msgctxt "KEYFN_VALUE_TALK_TARGET"
@@ -4951,6 +5011,11 @@ msgstr "Altro TG: non riprodotto"
 msgctxt "CALL_HINT_MON_DMON"
 msgid "MON: digital monitor"
 msgstr "MON: monitor digitale"
+
+#: core/ui/ui_screens.c
+msgctxt "ACTIVITY_PAGE"
+msgid "Page "
+msgstr "Avviso "
 
 #: core/ui/ui_screens.c
 msgctxt "ACTIVITY_STATE_SQUELCH_OPEN"

@@ -26,6 +26,9 @@
 #include "dmr/bsOutbound.h"
 #endif
 #include "audio_pcm.h"
+#if CONFIG_QCII
+#include "fm_rx_audio.h"
+#endif
 #if CONFIG_AIR
 #include "modem/hrc7000/hrc7000_air.h"
 #endif
@@ -296,6 +299,9 @@ HRC_FLASHFUNC void hrc_dmr_board_init(hrc7000_t *modem, const hrc_dmr_board_t *h
 	if (task == NULL) {
 		xTaskCreate(dmr_task, "dmr", DMR_TASK_STACK, NULL, DMR_TASK_PRIORITY, &task);
 	}
+#if CONFIG_QCII
+	qcii_fm_bind();
+#endif
 }
 
 void hrc_dmr_enter(void)
