@@ -36,31 +36,42 @@ audio is playing. Everything in the caution below applies to this fork too.
 
 ### Loading it with the Baofeng updater
 
-The Baofeng updater erases the whole application area, which holds the DMR voice
-codec, so the file it writes has to carry the codec from your own radio's stock
-firmware. That codec belongs to its vendor: keep the finished file on your own PC.
+**What you need**
 
-1. Build the application: see [BUILD.md](BUILD.md#building-this-fork).
-2. Add the codec from your stock firmware file and wrap the result for the updater:
+- The ready-to-flash file from this fork's
+  [releases page](https://github.com/FIREanRESCUE/Open25-DM32-2-tones/releases):
+  `open25-classic-two-tone-*-BFUV32.bin` (includes the DMR voice codec from
+  Baofeng's published DM-32UV stock firmware).
+- Baofeng's DM-32UV firmware updater (same tool used for stock updates; free from
+  Baofeng).
+- The radio's USB programming cable in the K1 jack (the USB-C socket only charges).
 
-   ```sh
-   cd build/upstream
-   python3 tools/hrc7000_codec.py --stock /path/to/your/stock-firmware.bin \
-       --image build/classic-test/rfoundry_dm32.bin -o build/classic-test/rfoundry_dm32_codec.bin
-   python3 tools/serial_loader.py --model dm32 build/classic-test/rfoundry_dm32_codec.bin \
-       --wrap build/classic-test/open25-two-tone-BFUV32.bin
-   ```
+**Steps**
 
-3. Turn the radio off. Hold **PTT** and the side key below it, and turn the radio
-   on. A green light means update mode.
-4. Write `open25-two-tone-BFUV32.bin` with the Baofeng firmware updater, then turn
-   the radio off and on.
+1. Install and open the Baofeng firmware updater. Choose the
+   `open25-classic-two-tone-*-BFUV32.bin` file.
+2. Turn the radio **off**. Hold **PTT** and the **side key below PTT**, then turn
+   the radio **on** while holding both. A steady green light means update mode.
+3. Connect the programming cable and start the write in the updater. Wait until it
+   finishes.
+4. Unplug the cable, turn the radio off, then on again.
 
-To go back, write your stock firmware file the same way.
+To go back to stock, repeat with Baofeng's published stock `.bin` instead.
 
-The application ZIP on the [releases page](https://github.com/FIREanRESCUE/Open25-DM32-2-tones/releases)
-holds the same application without the codec, in the format Flasher v3 takes as a
-local file. This fork has been loaded only by the updater route above.
+To rebuild from source instead, see [BUILD.md](BUILD.md#building-this-fork), then
+add the codec from the stock firmware and wrap for the updater:
+
+```sh
+cd build/upstream
+python3 tools/hrc7000_codec.py --stock /path/to/your/stock-firmware.bin \
+    --image build/classic-test/rfoundry_dm32.bin -o build/classic-test/rfoundry_dm32_codec.bin
+python3 tools/serial_loader.py --model dm32 build/classic-test/rfoundry_dm32_codec.bin \
+    --wrap build/classic-test/open25-two-tone-BFUV32.bin
+```
+
+The application ZIP on the same release is the same application in the format
+Flasher v3 takes as a local file. This fork has been loaded with the Baofeng
+updater route above.
 
 The rest of this page is the Open25-DM32 project's own description.
 
