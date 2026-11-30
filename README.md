@@ -38,18 +38,19 @@ audio is playing. Everything in the caution below applies to this fork too.
 
 **What you need**
 
-- The ready-to-flash file from this fork's
-  [releases page](https://github.com/FIREanRESCUE/Open25-DM32-2-tones/releases):
-  `open25-classic-two-tone-*-BFUV32.bin` (includes the DMR voice codec from
-  Baofeng's published DM-32UV stock firmware).
+- The ready-to-flash file
+  [`firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin`](firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin)
+  (same file is also on the
+  [releases page](https://github.com/FIREanRESCUE/Open25-DM32-2-tones/releases)).
+  It includes the DMR voice codec from Baofeng's published DM-32UV stock firmware.
 - Baofeng's DM-32UV firmware updater (same tool used for stock updates; free from
   Baofeng).
 - The radio's USB programming cable in the K1 jack (the USB-C socket only charges).
 
 **Steps**
 
-1. Install and open the Baofeng firmware updater. Choose the
-   `open25-classic-two-tone-*-BFUV32.bin` file.
+1. Install and open the Baofeng firmware updater. Choose
+   `firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin`.
 2. Turn the radio **off**. Hold **PTT** and the **side key below PTT**, then turn
    the radio **on** while holding both. A steady green light means update mode.
 3. Connect the programming cable and start the write in the updater. Wait until it
