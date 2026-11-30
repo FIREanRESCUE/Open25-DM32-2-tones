@@ -368,7 +368,7 @@
       "mode": "100644"
     },
     "core/radio/qcii.c": {
-      "sha256": "f09dcb253cd1c3fc3ba7b74cc8b31e4b9c01fbe078b93f6c12005b6e9e9ab27b",
+      "sha256": "cd6388b59460726b2c3cb2c474ce73ea93417ec246ac115d57cf93c3208e9930",
       "mode": "100644"
     },
     "core/radio/qcii.h": {
@@ -388,7 +388,7 @@
       "mode": "100644"
     },
     "tests/host/qciiTest.c": {
-      "sha256": "bb382c420cbfb67b644fc4e1198f450fd7f3a329dbbfa3d6779ba6521ca7988d",
+      "sha256": "126cc21cee42a3b6b6362db5cc60a84cf6c2344e5cdedb1aec4f94ddd9df2194",
       "mode": "100644"
     },
     "core/settings/settings.c": {

@@ -175,6 +175,25 @@ int main(void)
 	now = 80000;
 	check(play(6.6, 288.5 * 1.01, 8000.0, &now, &at) == 0, "one percent high still matches");
 
+	/* High codes: ±1% is wider than one bin, so the offsets between the edges have to match too. */
+	memset(slots, 0, sizeof slots);
+	slots[0] = slot_long(59);
+	slots[1] = slot_long(79);
+	qcii_set_slots(true, slots, QCII_SLOTS);
+	now = 85000;
+	{
+		static const double off[] = { 0.99, 0.9925, 0.995, 0.9975, 1.0, 1.0025, 1.005, 1.0075, 1.01 };
+		unsigned k;
+		for (k = 0; k < sizeof off / sizeof off[0]; k++) {
+			qcii_reset();
+			check(play(6.6, 1433.4 * off[k], 8000.0, &now, &at) == 0, "1433.4 across one percent");
+			qcii_reset();
+			check(play(6.6, 2468.2 * off[k], 8000.0, &now, &at) == 1, "2468.2 across one percent");
+		}
+	}
+	qcii_reset();
+	check(play(6.6, 2468.2 * 1.025, 8000.0, &now, &at) < 0, "two and a half percent high does not match");
+
 	/* Two slots with the same pair: the lowest index alerts, once. */
 	memset(slots, 0, sizeof slots);
 	slots[2] = slot_two(0, 9);
