@@ -33,6 +33,10 @@ void hrc_fm_rx_stats(uint32_t *halves, uint32_t *dropped);
 #if CONFIG_QCII
 // Point the Quick Call II decoder at this ring. Call once from the modem glue, before the radio task listens.
 void qcii_fm_bind(void);
+// The board's receive routing while the decoder reads (optional, from the radio init): true before the tap starts,
+// false after it stops. A board whose speaker path takes the FM audio off the modem's input while the squelch is
+// open keeps it there meanwhile, or a page on a channel that plays its audio is never heard by the decoder.
+void hrc_fm_rx_listen(void (*route)(bool on));
 #endif
 
 #endif

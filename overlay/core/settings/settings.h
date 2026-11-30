@@ -254,11 +254,15 @@ typedef struct {
 	uint8_t sig_dmr[3];
 	uint8_t sig_fm[3];
 	uint8_t reserved11[2];		// 0
-	// Quick Call II receive alert (core/radio/qcii.h), appended so an older record reads it as off.
+	// Two-tone receive alert (core/radio/qcii.h), appended so an older record reads it as off.
 	// The radio only listens: nothing here is transmitted. qcii_on 0 = monitor off.
+	// qcii_audio 0 = hear the channel and still alert (QCII_AUDIO_ALWAYS). 1 = stay quiet until a
+	// tone matches, then play the voice (QCII_AUDIO_CALL). Each slot stores the tone frequencies in Hz.
+	// A record written by the group-and-key build does not line up with this layout, so those slots come back unset.
 	uint8_t qcii_on;
+	uint8_t qcii_audio;		// also keeps qcii[] on a 2-byte boundary
 	qcii_slot_t qcii[QCII_SLOTS];
-	uint8_t qcii_pad[3];		// settings_t stays a multiple of 4
+	uint8_t qcii_pad[2];		// settings_t stays a multiple of 4
 } settings_t;
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size

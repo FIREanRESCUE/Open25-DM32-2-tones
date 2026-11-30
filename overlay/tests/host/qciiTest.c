@@ -65,23 +65,23 @@ static int play_pair(double a_s, double a_hz, double b_s, double b_hz, uint32_t 
 	return slot_b;
 }
 
-static qcii_slot_t slot_two(uint8_t a, uint8_t b)
+static qcii_slot_t slot_two(uint16_t a, uint16_t b)
 {
 	qcii_slot_t s;
 	memset(&s, 0, sizeof s);
 	s.kind = QCII_TWO;
-	s.a = a;
-	s.b = b;
+	s.a_hz = a;
+	s.b_hz = b;
 	return s;
 }
 
-static qcii_slot_t slot_long(uint8_t a)
+static qcii_slot_t slot_long(uint16_t a)
 {
 	qcii_slot_t s;
 	memset(&s, 0, sizeof s);
 	s.kind = QCII_LONG;
-	s.a = a;
-	s.b = a;
+	s.a_hz = a;
+	s.b_hz = a;
 	return s;
 }
 
@@ -92,30 +92,19 @@ int main(void)
 	char text[16];
 	uint32_t now;
 	int at;
-	const uint8_t *groups;
 
 	memset(slots, 0, sizeof slots);
-	groups = qcii_group_ids();
-	check(groups[0] == 1 && groups[2] == 3 && groups[6] == 10 && groups[7] == 11, "group ids");
-	check(qcii_tone(0, 0) == 0 && qcii_tone(0, 9) == 9, "group 1 keys");
-	check(qcii_tone(3, 6) == 36, "group 4 key 6");
-	check(qcii_tone(2, 1) == 21 && qcii_tone(2, 0) == 20, "group 3 key order");
-	check(qcii_tone(8, 0) == 0xFF, "group out of range");
-	qcii_freq_text(0, text, sizeof text);
-	check(strcmp(text, "330.5") == 0, "330.5");
-	qcii_freq_text(9, text, sizeof text);
-	check(strcmp(text, "539.0") == 0, "539.0");
-	qcii_freq_text(36, text, sizeof text);
-	check(strcmp(text, "445.7") == 0, "445.7 long tone");
-	qcii_freq_text(21, text, sizeof text);
-	check(strcmp(text, "288.5") == 0, "288.5");
-	qcii_freq_text(22, text, sizeof text);
-	check(strcmp(text, "296.5") == 0, "296.5");
-	qcii_freq_text(79, text, sizeof text);
-	check(strcmp(text, "2468.2") == 0, "highest tone");
+	qcii_hz_text(732, text, sizeof text);
+	check(strcmp(text, "732") == 0, "732 text");
+	qcii_hz_text(1985, text, sizeof text);
+	check(strcmp(text, "1985") == 0, "1985 text");
+	qcii_hz_text(0, text, sizeof text);
+	check(text[0] == 0, "blank hz");
+	qcii_hz_text(100, text, sizeof text);
+	check(text[0] == 0, "too low");
 
-	/* Group 1 code 09: 330.5 Hz for 1 s, then 539.0 Hz. The alert is during the second tone. */
-	slots[0] = slot_two(0, 9);
+	/* 330.5 Hz for 1 s, then 539.0 Hz. The slot is the nearest whole Hz. The alert is during the second tone. */
+	slots[0] = slot_two(331, 539);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 1000;
 	at = -1;
@@ -126,7 +115,7 @@ int main(void)
 	check(play(2.0, 539.0, 8000.0, &now, &at) == 0, "two-tone matches during B");
 	check(!qcii_busy(), "a matched page lets a scan move on");
 	check(at > 1000 + 1800 && at < 1000 + 3200, "match is during the second tone");
-	check(qcii_alert_get(&alert, now) && alert.kind == QCII_TWO && alert.a == 0 && alert.b == 9, "alert tones");
+	check(qcii_alert_get(&alert, now) && alert.kind == QCII_TWO && alert.a_hz == 331 && alert.b_hz == 539, "alert tones");
 	check(qcii_hold_open(now) && qcii_hold_open(now + 44000) && !qcii_hold_open(now + 46000), "speaker hold");
 	check(qcii_feed(NULL, 0, now) < 0, "more of the same page does not alert again");
 
@@ -141,7 +130,7 @@ int main(void)
 
 	/* A long tone is one frequency held. Four seconds is not enough; the alert comes after about 6.1 s. */
 	memset(slots, 0, sizeof slots);
-	slots[0] = slot_long(36);
+	slots[0] = slot_long(446);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 20000;
 	check(play(4.0, 445.7, 8000.0, &now, &at) < 0, "long tone at 4 s");
@@ -149,11 +138,11 @@ int main(void)
 	now = 30000;
 	at = -1;
 	check(play(6.6, 445.7, 8000.0, &now, &at) == 0, "long tone matches");
-	check(qcii_alert_get(&alert, now) && alert.kind == QCII_LONG && alert.a == 36, "long alert");
+	check(qcii_alert_get(&alert, now) && alert.kind == QCII_LONG && alert.a_hz == 446, "long alert");
 
 	/* The same tone in both halves of a two-tone slot is the long tone, not a 1 s + 3 s page. */
 	memset(slots, 0, sizeof slots);
-	slots[0] = slot_two(36, 36);
+	slots[0] = slot_two(446, 446);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 40000;
 	check(play_pair(1.0, 445.7, 3.0, 445.7, &now) < 0, "equal tones are not a two-tone page");
@@ -163,8 +152,8 @@ int main(void)
 
 	/* Adjacent codes stay apart, including a tone one percent high. */
 	memset(slots, 0, sizeof slots);
-	slots[0] = slot_long(21);
-	slots[1] = slot_long(22);
+	slots[0] = slot_long(289);
+	slots[1] = slot_long(297);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 60000;
 	check(play(6.6, 288.5, 8000.0, &now, &at) == 0, "288.5 matches its own slot");
@@ -177,8 +166,8 @@ int main(void)
 
 	/* High codes: ±1% is wider than one bin, so the offsets between the edges have to match too. */
 	memset(slots, 0, sizeof slots);
-	slots[0] = slot_long(59);
-	slots[1] = slot_long(79);
+	slots[0] = slot_long(1433);
+	slots[1] = slot_long(2468);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 85000;
 	{
@@ -196,15 +185,15 @@ int main(void)
 
 	/* Two slots with the same pair: the lowest index alerts, once. */
 	memset(slots, 0, sizeof slots);
-	slots[2] = slot_two(0, 9);
-	slots[4] = slot_two(0, 9);
+	slots[2] = slot_two(331, 539);
+	slots[4] = slot_two(331, 539);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 90000;
 	check(play_pair(1.0, 330.5, 2.0, 539.0, &now) == 2, "lowest slot wins");
 
 	/* Noise, a quiet tone, and a second tone on top do not match. */
 	memset(slots, 0, sizeof slots);
-	slots[0] = slot_two(0, 9);
+	slots[0] = slot_two(331, 539);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 100000;
 	{
@@ -230,11 +219,11 @@ int main(void)
 	now = 120000;
 	check(play_pair(1.2, 330.5, 2.0, 539.0, &now) == 0, "full level still matches after noise");
 	memset(slots, 0, sizeof slots);
-	slots[0] = slot_long(0);
+	slots[0] = slot_long(331);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 130000;
 	check(play(6.6, 330.5, 200.0, &now, &at) < 0, "quiet tone");
-	slots[0] = slot_two(0, 9);
+	slots[0] = slot_two(331, 539);
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	{
 		int16_t buf[256];
@@ -274,18 +263,19 @@ int main(void)
 	qcii_set_slots(false, slots, QCII_SLOTS);
 	now = 150000;
 	check(play_pair(1.0, 330.5, 2.0, 539.0, &now) < 0, "monitor off");
-	slots[0] = slot_two(0, 9);
-	qcii_program_set(1, slots);
+	slots[0] = slot_two(331, 539);
+	qcii_program_set(1, QCII_AUDIO_CALL, slots);
 	check(qcii_program_dirty(), "edit is dirty");
 	qcii_program_apply();
-	check(qcii_active(), "apply arms the decoder");
+	check(qcii_active() && qcii_calls_only(), "apply arms the decoder");
 	now = 160000;
 	check(play_pair(1.0, 330.5, 2.0, 539.0, &now) == 0, "applied slot matches");
 	{
-		uint8_t on = 0;
+		uint8_t on = 0, audio = 0;
 		qcii_slot_t got[QCII_SLOTS];
-		uint8_t seq = qcii_program_capture(&on, got);
-		check(on == 1 && got[0].kind == QCII_TWO && got[0].a == 0 && got[0].b == 9, "capture");
+		uint8_t seq = qcii_program_capture(&on, &audio, got);
+		check(on == 1 && audio == QCII_AUDIO_CALL && got[0].kind == QCII_TWO && got[0].a_hz == 331 &&
+		      got[0].b_hz == 539, "capture");
 		qcii_program_stored(seq);
 		check(!qcii_program_dirty(), "stored");
 	}
@@ -295,6 +285,22 @@ int main(void)
 	check(play_pair(1.0, 330.5, 2.0, 539.0, &now) < 0, "still holding the first page");
 	check(play(1.2, 0.0, 0.0, &now, &at) < 0, "silence");
 	check(play_pair(1.0, 330.5, 2.0, 539.0, &now) == 0, "rearmed");
+
+	/* A pair that is not in the old Quick Call group table. */
+	memset(slots, 0, sizeof slots);
+	slots[0] = slot_two(732, 1985);
+	qcii_set_slots(true, slots, QCII_SLOTS);
+	now = 180000;
+	at = -1;
+	check(play_pair(1.0, 732.0, 2.0, 1985.0, &now) == 0, "732 then 1985");
+	check(qcii_alert_get(&alert, now) && alert.kind == QCII_TWO && alert.a_hz == 732 && alert.b_hz == 1985,
+		"732 / 1985 alert");
+	qcii_reset();
+	now = 190000;
+	check(play_pair(1.0, 732.0 * 0.99, 2.0, 1985.0 * 1.01, &now) == 0, "732 and 1985 at one percent");
+	qcii_reset();
+	now = 200000;
+	check(play_pair(1.0, 732.0, 2.0, 2100.0, &now) < 0, "1985 does not accept 2100");
 
 	if (fails == 0)
 		printf("ok\n");

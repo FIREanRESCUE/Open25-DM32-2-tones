@@ -9,6 +9,61 @@
 
 **Experimental firmware for the Baofeng DM-32UV, with two editions: Classic and Next.**
 
+## This fork: fire paging and a desktop programmer
+
+This is a fork of [Open25-DM32](https://github.com/tylerwatt12/Open25-DM32). It adds
+these to the Classic edition:
+
+- **Fire page.** On FM channels the radio listens for two-tone and long-tone pages
+  and sounds an alert. Tones are typed in Hz (250 to 3500), up to eight sets, under
+  **Tools > Fire page**. It is receive only: the radio never sends paging tones.
+- **Monitor or Selective call, per channel.** A Monitor channel plays all traffic
+  and alerts on a page. A Selective call channel stays quiet until one of your
+  tones is heard, then plays the voice that follows for about 45 seconds.
+- **Paging while scanning.** Scan stays on a channel while one of your tones is
+  coming in.
+- **Scan behind the selected channel.** The screen and the talk button stay on the
+  channel you selected. Traffic found on another channel plays, and the talk button
+  still transmits on your selected channel.
+- **Open25 CPS for Windows**, in [`cps/`](cps/README.md): a desktop programmer for
+  channels, zones, contacts, CTCSS and DCS tones, P25 and NXDN settings and the
+  fire-page tones. It brings over the Baofeng programming left in the radio and
+  keeps codeplug files on the PC.
+
+It was developed on one DM-32UV (048 firmware, RF section A). One part is still to
+be confirmed on a radio: the page alert on a Monitor channel while that channel's
+audio is playing. Everything in the caution below applies to this fork too.
+
+### Loading it with the Baofeng updater
+
+The Baofeng updater erases the whole application area, which holds the DMR voice
+codec, so the file it writes has to carry the codec from your own radio's stock
+firmware. That codec belongs to its vendor: keep the finished file on your own PC.
+
+1. Build the application: see [BUILD.md](BUILD.md#building-this-fork).
+2. Add the codec from your stock firmware file and wrap the result for the updater:
+
+   ```sh
+   cd build/upstream
+   python3 tools/hrc7000_codec.py --stock /path/to/your/stock-firmware.bin \
+       --image build/classic-test/rfoundry_dm32.bin -o build/classic-test/rfoundry_dm32_codec.bin
+   python3 tools/serial_loader.py --model dm32 build/classic-test/rfoundry_dm32_codec.bin \
+       --wrap build/classic-test/open25-two-tone-BFUV32.bin
+   ```
+
+3. Turn the radio off. Hold **PTT** and the side key below it, and turn the radio
+   on. A green light means update mode.
+4. Write `open25-two-tone-BFUV32.bin` with the Baofeng firmware updater, then turn
+   the radio off and on.
+
+To go back, write your stock firmware file the same way.
+
+The application ZIP on the [releases page](https://github.com/FIREanRESCUE/Open25-DM32-2-tones/releases)
+holds the same application without the codec, in the format Flasher v3 takes as a
+local file. This fork has been loaded only by the updater route above.
+
+The rest of this page is the Open25-DM32 project's own description.
+
 > [!CAUTION]
 >
 > ### ⚠️ IMPORTANT — FCC Warning & Disclaimer

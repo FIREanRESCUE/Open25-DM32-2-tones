@@ -138,10 +138,28 @@ void hrc_fm_rx_stats(uint32_t *h, uint32_t *d)
 #endif
 
 #if CONFIG_QCII
+static void (*tap_route)(bool on);
+
+void hrc_fm_rx_listen(void (*route)(bool on))
+{
+	tap_route = route;
+}
+
+// Started while already reading (the radio retuned): the same tap from the newest sample on, so nothing of the
+// channel just left is decoded and the board's routing stays as it is.
 static bool tap_start(void)
 {
-	if (tap_on || !ring_up())
+	if (tap_on) {
+		tap_tail = head;
+		return true;
+	}
+	if (tap_route != NULL)
+		tap_route(true);
+	if (!ring_up()) {
+		if (tap_route != NULL)
+			tap_route(false);
 		return false;
+	}
 	tap_tail = head;
 	hrc_barrier();
 	tap_on = 1;
@@ -155,6 +173,8 @@ static void tap_stop(void)
 	tap_on = 0;
 	hrc_barrier();
 	ring_down_if_idle();
+	if (tap_route != NULL)
+		tap_route(false);
 }
 
 static uint16_t tap_read(int16_t *buf, uint16_t max)

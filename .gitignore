@@ -14,3 +14,6 @@ __pycache__/
 *.pem
 *.wav
 *.raw
+# Built packages go on the releases page. Codeplug files hold a radio's own programming.
+/open25-classic-*-application.zip
+*.o25cp

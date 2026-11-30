@@ -256,7 +256,13 @@ bool ui_svc_talk_to(uint32_t id, bool private_call, uint8_t life)
 // scan (or the VFO band scan in the VFO) the way the radio core chooses
 bool ui_svc_scan(bool on)
 {
-	radio_req_scan(on ? RSCAN_TOGGLE : RSCAN_STOP);
+	radio_req_scan(on ? RSCAN_TOGGLE : RSCAN_CANCEL);
+	return true;
+}
+
+bool ui_svc_scan_stay(void)
+{
+	radio_req_scan(RSCAN_STOP);
 	return true;
 }
 

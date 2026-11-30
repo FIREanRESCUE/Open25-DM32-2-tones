@@ -323,6 +323,10 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
 	// beside the mode
 	if (st == RS_IDLE && v->monitor && v->ch.mode != RADIO_MODE_DMR)
 		st = RS_RX;
+#if CONFIG_QCII
+	if (st == RS_RX && v->ch.mode == RADIO_MODE_FM && !v->monitor && qcii_quiet(v->ch.selective))
+		st = RS_IDLE;
+#endif
 #if CONFIG_DUAL_WATCH
 	if (st == RS_IDLE && s->dual.on && s->dual.rx != UI_DUAL_NONE)
 		st = RS_RX;	// a channel's own receiver (two receivers) hears a call the view's one doesn't show
@@ -451,6 +455,11 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
 #if CONFIG_DMR_ROAMING
 	else if (v->roam.state == RROAM_STATE_SEARCH && strip_fits(f, lx, rx, TR(TOP_CHIP_ROAM, "ROAM")))
 		lx = gfx_text(f, lx + f->w, ty, TR(TOP_CHIP_ROAM, "ROAM"), swarn);	// searching the zone's sites
+#endif
+#if CONFIG_QCII
+	else if (v->ch.selective && v->ch.mode == RADIO_MODE_FM && qcii_active() &&
+		 strip_fits(f, lx, rx, TR(TOP_CHIP_SELECTIVE, "SEL")))
+		lx = gfx_text(f, lx + f->w, ty, TR(TOP_CHIP_SELECTIVE, "SEL"), swarn);
 #endif
 	else if (v->monitor && !v->aprs_tx && strip_fits(f, lx, rx, "MON"))
 		lx = gfx_text(f, lx + f->w, ty, "MON", swarn);
@@ -2125,7 +2134,7 @@ static bool page_line(char *buf, size_t n, uint32_t now)
 
 	if (!qcii_alert_get(&a, now))
 		return false;
-	qcii_freq_text(a.a, fa, sizeof fa);
+	qcii_hz_text(a.a_hz, fa, sizeof fa);
 	sb_init(&b, buf, n);
 	sb_str(&b, TR(ACTIVITY_PAGE, "Page "));
 	if (a.kind == QCII_LONG) {
@@ -2133,7 +2142,7 @@ static bool page_line(char *buf, size_t n, uint32_t now)
 		sb_chr(&b, ' ');
 		sb_str(&b, fa);
 	} else {
-		qcii_freq_text(a.b, fb, sizeof fb);
+		qcii_hz_text(a.b_hz, fb, sizeof fb);
 		sb_str(&b, fa);
 		sb_str(&b, " / ");
 		sb_str(&b, fb);

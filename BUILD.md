@@ -11,6 +11,38 @@ development image; they do not publish or qualify a firmware release. Check out
 The [project README](README.md) describes the editions, installation, programming
 and current release status. This file covers source preparation and building.
 
+## Building this fork
+
+This fork's `main` is that r15-dev source with the fire-page, scan and programming
+additions described in the README. Build it with the public RadioFoundry compiler
+image; Docker is the only thing to install. On Windows, clone with
+`git clone -c core.autocrlf=false` so the source files keep the line endings their
+hashes were taken with.
+
+```sh
+docker run --rm -v "$PWD:/src" -w /src \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e "GIT_CONFIG_VALUE_0=*" \
+    ghcr.io/radiofoundry/rfoundry-csky-gcc14:20261011b \
+    sh -c "python3 tools/prepare_upstream.py && cd build/upstream && python3 tools/build_classic.py --cross csky-elf- --jobs 8"
+```
+
+The application is `build/upstream/build/classic-test/rfoundry_dm32.bin`, with its
+ZIP beside it. The build stops on any compiler warning. That image carries GCC
+14.2.0, so its output differs byte for byte from a build with the release compiler
+named below.
+
+After changing a file under `overlay/`, copy it to the same path under
+`build/upstream/` and run the `build_classic.py` step again. `sources.lock.json`
+records a hash for every overlay file, and `prepare_upstream.py` refuses a tree
+whose files differ from it, so update those hashes before the next fresh prepare.
+
+The release pins in `sources.lock.json` (`application_bytes`, `application_sha256`,
+`package_sha256`) are empty for this fork: its source has not been built with the
+exact release toolchain. `tools/build_release.py` says so and stops; use the
+command above. The sections below describe the upstream release procedure.
+
+## The upstream release procedure
+
 Classic is a small, explicit source overlay on the public RadioFoundry revision
 pinned in [sources.lock.json](sources.lock.json). The preparation helper fetches
 that exact upstream tree and FreeRTOS revision, verifies their identities, and
