@@ -68,6 +68,7 @@ static uint32_t fl_base = DEFAULT_FLASH_BASE;
 #define FLAG4_ZONE_SKIP	0x20u	// zone scan skip
 #define FLAG4_RX_ONLY	0x04u
 #define FLAG4_25K	0x02u
+#define FLAG4_SELECTIVE	0x08u	// flag4 bit 3, unused talkaround in the open-firmware layout: selective call
 #define LFLAG1_ID	0x80u	// per-channel DMR ID present
 #define LFLAG1_NO_BEEP	0x40u
 #define LFLAG1_NO_ECO	0x20u	// no power saving on this channel
@@ -680,6 +681,7 @@ bool codeplug_openfw_decode(const uint8_t *r, channel_t *out)
 	out->tx_tone = tone(le16(&r[CH_TX_TONE]));
 	out->power = r[CH_POWER] == 0 ? CODEPLUG_POWER_DEFAULT : power_from_byte(r[CH_POWER]);
 	out->rx_only = (r[CH_FLAG4] & FLAG4_RX_ONLY) != 0;
+	out->selective = (r[CH_FLAG4] & FLAG4_SELECTIVE) != 0;
 	out->color_code = r[CH_CC] & 0x0Fu;
 	out->timeslot = (r[CH_FLAG2] & FLAG2_TS2) ? 2 : 1;
 	out->contact = le16(&r[CH_CONTACT]);
@@ -730,9 +732,11 @@ void codeplug_openfw_encode(const channel_t *ch, uint8_t *r)
 	r[CH_POWER] = ch->power == CODEPLUG_POWER_DEFAULT ? 0 : power_to_byte(ch->power);
 	put16(&r[CH_RX_TONE], tone_word(&ch->rx_tone));
 	put16(&r[CH_TX_TONE], tone_word(&ch->tx_tone));
-	r[CH_FLAG4] = (uint8_t)((r[CH_FLAG4] & ~(FLAG4_VOX | FLAG4_ZONE_SKIP | FLAG4_RX_ONLY | FLAG4_25K)) |
+	r[CH_FLAG4] = (uint8_t)((r[CH_FLAG4] & ~(FLAG4_VOX | FLAG4_ZONE_SKIP | FLAG4_RX_ONLY | FLAG4_25K |
+						FLAG4_SELECTIVE)) |
 				(ch->vox ? FLAG4_VOX : 0) | (ch->scan_skip ? FLAG4_ZONE_SKIP : 0) |
-				(ch->rx_only ? FLAG4_RX_ONLY : 0) | (ch->bw == RADIO_BW_25K ? FLAG4_25K : 0));
+				(ch->rx_only ? FLAG4_RX_ONLY : 0) | (ch->bw == RADIO_BW_25K ? FLAG4_25K : 0) |
+				(ch->selective ? FLAG4_SELECTIVE : 0));
 	r[CH_FLAG2] = (uint8_t)((r[CH_FLAG2] & ~FLAG2_TS2) | (ch->timeslot == 2 ? FLAG2_TS2 : 0));
 	r[CH_CC] = ch->color_code & 0x0Fu;
 	put16(&r[CH_CONTACT], ch->contact);

@@ -31,6 +31,9 @@
 #endif
 #include "radio/beep.h"	// beep_t (beep_play only with CONFIG_BEEP)
 #include "radio/sigtone.h"
+#if CONFIG_QCII
+#include "radio/qcii.h"
+#endif
 #include "radio/vibe.h"	// vibe_t (vibe_play only with CONFIG_VIBRATE)
 #include "radio/p25_tx_policy.h"
 #include "radio/tx_limit.h"	// the test TX limit (radio-features.md 3.1)
@@ -436,6 +439,10 @@ bool radio_view_wakes(const radio_view_t *v)
 			return (v->nxdn.flags & RADIO_NXDN_PLAYED) != 0;
 		}
 #endif
+#if CONFIG_QCII
+		if (qcii_quiet(v->ch.selective) && !v->monitor)
+			return false;	// selective call: a carrier is not a call until a tone matches
+#endif
 		return true;		// FM: the squelch opened, something plays
 	default:
 		return false;
@@ -647,14 +654,29 @@ static bool channel_read(uint16_t number, channel_t *ch)
 	return true;
 }
 
+#if CONFIG_QCII
+static bool page_want(const radio_sm_t *sm);
+static bool page_gates_audio(const radio_sm_t *sm);
+#endif
+
 // Speaker and LEDs follow the state; only changes go to the board
 // FM: the board's speaker path follows the squelch (or the monitor). DMR voice goes out as PCM from the vocoder
-// (core/dmr/ambe routes the speaker itself); the green LED shows a call being played
+// (core/dmr/ambe routes the speaker itself); the green LED shows a call being played.
+// A selective-call channel keeps that path shut until a tone matches. A monitor channel plays every
+// transmission and still alerts. The side-key monitor still opens a selective channel.
 static void outputs(radio_sm_t *sm)
 {
 	bool tx = sm->view.state == RS_TX;
 	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch);
-	bool open = !tx && fm && (sm->view.monitor || sm->view.state == RS_RX || (sm->view.state == RS_TX_DENIED && sm->deny_rx));
+	bool page_hold = false;
+	bool page_gate = false;
+#if CONFIG_QCII
+	page_hold = qcii_hold_open(sm->led_now);
+	page_gate = page_gates_audio(sm);
+#endif
+	bool open = !tx && fm && (sm->view.monitor || page_hold ||
+		(sm->view.state == RS_TX_DENIED && sm->deny_rx) ||
+		(sm->view.state == RS_RX && !page_gate));
 	bool green = open;
 #if CONFIG_P25
 	if (sm->view.ch.mode == RADIO_MODE_P25 && !tx && sm->view.state == RS_RX &&
@@ -4165,6 +4187,9 @@ static void dmr_end(radio_sm_t *sm) { (void)sm; }
 
 // --- Scan (radio/scan.c decides; this tunes) ---
 #if CONFIG_SCAN
+#if CONFIG_QCII
+static bool page_want(const radio_sm_t *sm);
+#endif
 // A channel scan and dual watch can listen to (number: where it is stored, 0 the VFO): not parked, and one a stop can
 // judge. A P25 trunked channel is left out: it follows its system's control channel, nothing a stop of a few hundred
 // milliseconds decides, and so is a Tier III one. An NXDN channel at a rate the board's air interface can't receive hears nothing
@@ -4182,12 +4207,48 @@ static bool scan_listens(const channel_t *ch, uint16_t number)
 	return true;
 }
 
+// Background zone scan: the selected channel stays the radio's channel while the receiver looks at the others.
+// The screens keep it (radio_sm_shown_view) until a stop has a signal, PTT talks on it and the scan goes on after,
+// and it is scanned even when its record says skip. One radio core, so these are not in radio_sm_t.
+static bool scan_home_on;
+static bool scan_home_talk;		// our transmission on the selected channel: the scan waits there after it
+static channel_t scan_home_ch;
+static uint16_t scan_home_number;
+
+// A zone scan with its selected channel kept is running (the flag alone outlives a radio core set up again)
+static bool scan_home(const radio_sm_t *sm)
+{
+	return scan_home_on && sm->scan.kind == SCAN_ZONE;
+}
+
 static bool scan_usable(uint16_t pos, void *ctx)
 {
 	const radio_sm_t *sm = ctx;
 	channel_t ch;
-	return pos < sm->zone.count && channel_read(sm->zone.channels[pos], &ch) && !ch.scan_skip &&
+	return pos < sm->zone.count && channel_read(sm->zone.channels[pos], &ch) &&
+	       (!ch.scan_skip || (scan_home(sm) && pos == sm->scan.origin_pos)) &&
 	       scan_listens(&ch, sm->zone.channels[pos]);
+}
+
+// The receiver is looking for a signal (each stop's listen and probe), not on one
+static bool scan_home_searching(const radio_sm_t *sm)
+{
+	return scan_home(sm) && (sm->scan.phase == SCAN_PH_LISTEN || sm->scan.phase == SCAN_PH_PROBE);
+}
+
+// What the screens show meanwhile (radio_sm_shown_view): the selected channel. A stop with a signal, a paging tone
+// in progress or the monitor held shows as it is
+static void scan_shown_view(const radio_sm_t *sm, radio_view_t *v)
+{
+	if (!scan_home_searching(sm) || v->vfo || v->zone_pos == sm->scan.origin_pos) {
+		return;
+	}
+	if (v->state == RS_RX) {
+		v->state = RS_IDLE;	// a carrier the stop is still judging is not a call on the selected channel
+	}
+	v->ch = scan_home_ch;
+	v->zone_pos = sm->scan.origin_pos;
+	v->channel_number = scan_home_number;
 }
 
 // Dual watch (SCAN_DUAL): the receiver alternates between two channels, dual[0] and dual[1], skip flags ignored. With
@@ -4545,6 +4606,7 @@ static void scan_stop(radio_sm_t *sm, bool cancel, uint32_t now_ms)
 	bool hear_all = hear_all_on(sm);	// never in dual watch (hear_all_on)
 #endif
 	scan_end(sc);
+	scan_home_on = scan_home_talk = false;
 	if (cancel) {
 		if (kind == SCAN_DUAL) {
 			if (!dual_here(sm, sm->dual_sel)) {
@@ -4586,6 +4648,17 @@ static bool scan_tune_pos(radio_sm_t *sm, uint16_t pos, uint32_t now_ms)
 	tune(sm, now_ms);
 	scan_tuned(&sm->scan, now_ms);
 	return true;
+}
+
+// Background zone scan: the receiver back on the selected channel, the scan still running (PTT, the monitor key).
+// False when that channel can't be read any more
+static bool scan_home_tune(radio_sm_t *sm, uint32_t now_ms)
+{
+	sm->scan_twin_fm = sm->scan_fm_heard = SCAN_NO_POS;
+	if (!sm->view.vfo && sm->view.zone_pos == sm->scan.origin_pos) {
+		return true;
+	}
+	return scan_tune_pos(sm, sm->scan.origin_pos, now_ms);
 }
 
 // The first scannable digital channel (DMR, P25, NXDN) of the zone from position from on, on the receive frequency of
@@ -4685,10 +4758,24 @@ static bool scan_step(radio_sm_t *sm, uint32_t now_ms)
 	return true;
 }
 
+// The listen on a stop with nothing heard: the stored setting (150 ms), four readings past the settle. 100 ms was
+// tried and left two; it was never checked on a radio, and signals were still being passed over
+static uint16_t scan_dwell_base(const radio_sm_t *sm)
+{
+	return sm->set.scan_dwell_ms < SCAN_SETTLE_MS ? SCAN_SETTLE_MS : sm->set.scan_dwell_ms;
+}
+
+// FM stops and a signal near the squelch level. Its noise reading is not under the level at every poll, and the stop
+// was left at the first poll without it: before the RX tone was decoded, or, with no tone, when the carrier first
+// showed at the end of the listen and the squelch had not opened yet (it opens later in the same poll)
+#define SCAN_FM_CARRIER_MS	100u	// a carrier this recent still counts, as a DMR one does
+#define SCAN_FM_OPEN_PROBE_MS	100u	// no RX tone: that long for the squelch to open on a carrier seen
+#define SCAN_FM_TONE_PROBE_MS	600u	// RX tone: a weak signal's tone takes longer than the 100-250 ms of a strong one
+
 static void scan_config(const radio_sm_t *sm, uint8_t kind, scan_cfg_t *cfg)
 {
 	memset(cfg, 0, sizeof(*cfg));
-	cfg->dwell_ms = sm->set.scan_dwell_ms < SCAN_SETTLE_MS ? SCAN_SETTLE_MS : sm->set.scan_dwell_ms;
+	cfg->dwell_ms = scan_dwell_base(sm);
 	cfg->hold_ms = (uint16_t)(sm->set.scan_hold_s * 1000u);
 	cfg->delay_ms = sm->set.scan_delay_ms;
 	cfg->resume = sm->set.scan_resume;
@@ -4749,11 +4836,17 @@ static void scan_start(radio_sm_t *sm, uint8_t kind, uint32_t lo_hz, uint32_t hi
 	sc->hi_hz = hi_hz;
 	scan_begin(sc, kind, &cfg, now_ms);
 	if (kind != SCAN_VFO) {
+		// The selected channel, before the probe: it counts as scannable whatever its skip flag says
+		scan_home_on = kind == SCAN_ZONE;
+		scan_home_talk = false;
+		scan_home_ch = sm->view.ch;
+		scan_home_number = sm->view.channel_number;
 		// Nothing to scan when no other channel qualifies
 		scan_t probe = *sc;
 		int next = scan_next_pos(&probe, sm->zone.count, scan_usable, sm);
 		if (next < 0 || next == sm->view.zone_pos) {
 			scan_end(sc);
+			scan_home_on = false;
 			return;
 		}
 	}
@@ -4911,8 +5004,16 @@ static bool dual_wait_service(radio_sm_t *sm, const radio_status_t *st, uint32_t
 	sc->cfg.delay_ms = sm->set.dual_delay_ms;	// a new setting applies at once
 	if (sm->dual_peek) {
 		uint32_t since = now_ms - sc->tuned_ms;
+#if CONFIG_QCII
+		// A page on this look: stay until the tones finish and the voice hold ends, then the look ends as usual.
+		if (page_want(sm) && (qcii_busy() || qcii_hold_open(now_ms)))
+			return true;
+#endif
 		if (since >= SCAN_SETTLE_MS && carrier_heard(sm, st->noise)) {
-			sm->dual_peek_heard = true;
+#if CONFIG_QCII
+			if (!(page_want(sm) && sm->view.ch.selective))
+#endif
+				sm->dual_peek_heard = true;
 		}
 		if (since < dwell) {
 			return true;
@@ -4968,10 +5069,26 @@ static bool dmr_strength_heard(const radio_sm_t *sm, int16_t rssi_dbm)
 }
 #endif
 
+#if CONFIG_QCII
+// The stored dwell. page_carrier: this stop has a signal, so stay long enough for one tone block.
+// A quiet channel keeps the stored dwell. Nine quiet channels at 400 ms was long enough to miss a call.
+static uint16_t scan_dwell_now(const radio_sm_t *sm, bool page_carrier)
+{
+	uint16_t dwell = scan_dwell_base(sm);
+	if (page_carrier && dwell < QCII_SCAN_DWELL_MS)
+		dwell = QCII_SCAN_DWELL_MS;
+	return dwell;
+}
+#endif
+
 // Every poll while scanning: pause on the monitor, what the receiver hears, move on
 static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_ms)
 {
 	scan_t *sc = &sm->scan;
+#if CONFIG_QCII
+	bool page = page_want(sm);
+	sc->cfg.dwell_ms = scan_dwell_now(sm, false);
+#endif
 #if CONFIG_DUAL_WATCH
 	if (sc->kind == SCAN_DUAL && board.rx2 != NULL && rx2_service(sm, now_ms)) {
 		scan_publish(sm);
@@ -4982,7 +5099,12 @@ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_
 		return;
 	}
 #endif
+	// A paging tone in progress is not a carrier yet. Pausing keeps this stop until the pair finishes or fails.
+#if CONFIG_QCII
+	scan_pause(sc, sm->view.monitor || (page && qcii_busy()), now_ms);
+#else
 	scan_pause(sc, sm->view.monitor, now_ms);
+#endif
 	bool dmr = sm->view.ch.mode == RADIO_MODE_DMR;
 	bool air = air_mode(sm->view.ch.mode);
 	bool carrier = carrier_heard(sm, st->noise);
@@ -5029,11 +5151,24 @@ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_
 #endif
 	{
 		active = sm->view.state == RS_RX && (sm->view.squelch != 0 || carrier);
+#if CONFIG_QCII
+		// A page is a tone on a carrier. Stretch this stop only after the retune reading is this channel's.
+		if (page && carrier && now_ms - sc->tuned_ms >= SCAN_SETTLE_MS && !qcii_hold_open(now_ms))
+			sc->cfg.dwell_ms = scan_dwell_now(sm, true);
+		// A selective channel does not park on ordinary traffic. A tone in progress is already a pause, and a match holds.
+		if (page && sm->view.ch.selective && !qcii_busy() && !qcii_hold_open(now_ms)) {
+			active = false;
+			carrier = false;
+		} else if (page && qcii_hold_open(now_ms)) {
+			// A matched page opens the speaker with no CTCSS. Hold the stop the same way a signal does.
+			active = true;
+		}
+#endif
 	}
 	sc->cfg.probe_ms = dmr ? RADIO_SCAN_DMR_PROBE_MS : air ? RADIO_SCAN_AIR_PROBE_MS :
-			   tone_needed(sm) ? RADIO_SCAN_FM_PROBE_MS : 0;
+			   tone_needed(sm) ? SCAN_FM_TONE_PROBE_MS : SCAN_FM_OPEN_PROBE_MS;
 	sc->cfg.sync_ms = dmr ? RADIO_SCAN_DMR_SYNC_MS : air ? RADIO_SCAN_AIR_SYNC_MS : 0;
-	sc->cfg.carrier_hold_ms = dmr || air ? RADIO_SCAN_DMR_CARRIER_MS : 0;
+	sc->cfg.carrier_hold_ms = dmr || air ? RADIO_SCAN_DMR_CARRIER_MS : SCAN_FM_CARRIER_MS;
 	uint8_t was = sc->phase;
 	scan_act_t act = scan_poll(sc, now_ms, active, carrier, sync);
 	if (scan_mixed(sm, was, act, digital, now_ms)) {
@@ -5067,6 +5202,9 @@ static void scan_stop_asked(radio_sm_t *sm, bool cancel, uint32_t now_ms)
 		// The user's stop, as dual_request's: the UI asks for nothing after it, so the other's go here
 		sm->dual_keep[0].valid = sm->dual_keep[1].valid = false;
 #endif
+	}
+	if (scan_home_searching(sm)) {
+		cancel = true;	// a background scan between signals has no stop to stay on: the selected channel
 	}
 	scan_stop(sm, cancel, now_ms);
 }
@@ -5106,7 +5244,8 @@ static void scan_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms
 		}
 		break;
 	case RSCAN_NUISANCE:
-		if (scan_on(&sm->scan) && !dual_running(sm)) {	// dual watch: both channels were picked
+		// Dual watch: both channels were picked. A background scan between signals: nothing on the screen to skip
+		if (scan_on(&sm->scan) && !dual_running(sm) && !scan_home_searching(sm)) {
 			bool ok = sm->scan.kind == SCAN_VFO ? scan_nuisance_hz(&sm->scan, sm->view.ch.rx_hz)
 				: scan_nuisance_pos(&sm->scan, sm->view.zone_pos);
 			if (ok) {
@@ -5341,6 +5480,9 @@ static bool roam_tune(radio_sm_t *sm, uint8_t idx, bool force, uint32_t now_ms)
 
 void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v)
 {
+#if CONFIG_SCAN
+	scan_shown_view(sm, v);
+#endif
 	if (!sm->roam_shown || sm->roam.state != ROAM_SURVEY) {
 		return;
 	}
@@ -5543,7 +5685,15 @@ static void roam_request(radio_sm_t *sm, uint8_t cmd, uint32_t now_ms)
 }
 #else
 static inline void roam_cancel(radio_sm_t *sm, uint32_t now_ms) { (void)sm; (void)now_ms; }
-void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v) { (void)sm; (void)v; }
+void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v)
+{
+#if CONFIG_SCAN
+	scan_shown_view(sm, v);
+#else
+	(void)sm;
+	(void)v;
+#endif
+}
 #endif
 
 #if CONFIG_APRS_AFSK
@@ -6591,9 +6741,15 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 	} else
 #endif
 	if (scan_on(&sm->scan)) {
-		// On a signal: talk back on it. Still searching: back to the start channel
-		bool on_signal = sm->scan.phase == SCAN_PH_HOLD || sm->scan.phase == SCAN_PH_RESUME;
-		scan_stop(sm, !on_signal, now_ms);
+		// Talk on the selected channel: a stop is for listening. A zone scan goes on after the transmission, from
+		// a wait on the selected channel so a reply is heard there (scan_talked every poll while it lasts)
+		if (scan_home(sm) && scan_home_tune(sm, now_ms)) {
+			scan_home_talk = true;
+			scan_talked(&sm->scan, now_ms);
+			scan_publish(sm);
+		} else {
+			scan_stop(sm, true, now_ms);
+		}
 	}
 #endif
 	sm->ptt = true;
@@ -7433,6 +7589,11 @@ static void persist(radio_sm_t *sm, uint32_t now_ms)
 		}
 	}
 #endif
+#if CONFIG_SCAN
+	if (scan_home(sm)) {
+		pos = sm->scan.origin_pos;	// a background zone scan: power up on the selected channel, not a stop
+	}
+#endif
 	st->vfo = vfo;
 	// Zones moved and not followed yet: the indexes here are the old ones, and the zone write saved the new ones
 	// (zone_settle.c). Checked under the settings lock, so a write can't come between
@@ -8083,8 +8244,16 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 		vfo_pick = o->vfo && o->pos == sm->vfo_idx ? !sm->vfo_idx : sm->vfo_idx;
 	}
 #endif
+	bool from_home = false, rescan = false;
+#if CONFIG_SCAN
+	// A background zone scan: the change starts from the selected channel too, and a new channel or zone becomes the
+	// selected one with the scan still on
+	from_home = scan_home(sm);
+	rescan = from_home && !busy &&
+		 (req->type == RREQ_CH_STEP || req->type == RREQ_ZONE_POS || req->type == RREQ_ZONE);
+#endif
 	if (retunes(req->type)) {
-		scan_stop(sm, dual_running(sm), now_ms);	// dual watch: the change starts from the selected one
+		scan_stop(sm, dual_running(sm) || from_home, now_ms);	// dual watch: the change starts from the selected one
 	}
 #if CONFIG_SCAN && CONFIG_DUAL_WATCH
 	if (vfo_pick >= 0) {
@@ -8247,6 +8416,15 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 		// Before the DMR test: the receiver may be on the other channel, of the other mode
 		if (req->arg == 1 && dual_running(sm)) {
 			dual_to_selected(sm, now_ms);
+		}
+#endif
+#if CONFIG_SCAN
+		// A background zone scan between signals: the monitor is for the selected channel, and pauses the scan there
+		if (req->arg == 1 && scan_home_searching(sm)) {
+			if (!scan_home_tune(sm, now_ms)) {
+				scan_stop(sm, true, now_ms);
+			}
+			scan_publish(sm);
 		}
 #endif
 #if CONFIG_DMR
@@ -8672,6 +8850,13 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 	default:
 		break;
 	}
+#if CONFIG_SCAN
+	if (rescan && !scan_on(&sm->scan) && !sm->view.vfo && sm->view.state != RS_TX) {
+		scan_start(sm, SCAN_ZONE, 0, 0, now_ms);
+	}
+#else
+	(void)rescan;
+#endif
 	persist(sm, now_ms);
 }
 
@@ -8819,6 +9004,91 @@ static void battery_poll(radio_sm_t *sm, uint32_t now_ms)
 	}
 }
 
+#if CONFIG_QCII
+static bool page_audio;
+static uint32_t page_hz;
+
+static bool page_gates_audio(const radio_sm_t *sm)
+{
+	return page_want(sm) && sm->view.ch.selective && !qcii_hold_open(sm->led_now);
+}
+
+static bool page_want(const radio_sm_t *sm)
+{
+	if (!qcii_active())
+		return false;
+	if (sm->view.ch.mode != RADIO_MODE_FM || sm->hotspot || parked(&sm->view.ch))
+		return false;
+	if (sm->view.state == RS_TX)
+		return false;
+	// Scan stays. scan_service lengthens an FM stop and pauses it while a tone is in progress, then holds a match.
+#if CONFIG_APRS_AFSK
+	if (sm->aprs_phase != APRS_RF_OFF)
+		return false;
+#endif
+	return true;
+}
+
+static void page_sync(uint32_t now_ms)
+{
+	static uint8_t loaded;
+	if (!loaded) {
+		settings_read(&st_copy);
+		qcii_program_load(st_copy.qcii_on, st_copy.qcii_audio, st_copy.qcii);
+		loaded = 1;
+	}
+	qcii_program_apply();
+	if (qcii_program_dirty()) {
+		uint8_t on, audio, seq;
+		qcii_slot_t slots[QCII_SLOTS];
+		settings_t *w;
+		seq = qcii_program_capture(&on, &audio, slots);
+		w = settings_begin();
+		w->qcii_on = on;
+		w->qcii_audio = audio;
+		memcpy(w->qcii, slots, sizeof w->qcii);
+		settings_end(now_ms);
+		qcii_program_stored(seq);
+	}
+}
+
+static void page_service(radio_sm_t *sm, uint32_t now_ms)
+{
+	bool want;
+	qcii_note_time(now_ms);
+	page_sync(now_ms);
+	want = page_want(sm);
+	if (!want || sm->view.ch.rx_hz != page_hz) {
+		qcii_reset();
+		page_hz = sm->view.ch.rx_hz;
+		if (page_audio && want) {
+			// Another channel (every scan stop): the same tap from now on, nothing of the last channel in it. The
+			// audio source stays started, so the board's speaker routing doesn't switch back and forth at each stop
+			page_audio = qcii_audio_start();
+		} else if (page_audio) {
+			qcii_audio_stop();
+			page_audio = false;
+		}
+	}
+	if (!want)
+		return;
+	if (!page_audio) {
+		page_audio = qcii_audio_start();
+		qcii_reset();
+	}
+	if (!page_audio)
+		return;
+	for (;;) {
+		int16_t buf[256];
+		uint16_t n = qcii_audio_read(buf, 256);
+		if (n == 0)
+			break;
+		if (qcii_feed(buf, n, now_ms) >= 0)
+			beep(sm, BEEP_PAGE);
+	}
+}
+#endif
+
 #if CONFIG_BATTERY_SAVE
 static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
 {
@@ -8829,6 +9099,11 @@ static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
 #if CONFIG_APRS_AFSK
 	if (sm->aprs_phase != APRS_RF_OFF || aprs_rf_pending() || aprs_rx_listening()) {
 		return false;	// a sleeping receiver misses packets
+	}
+#endif
+#if CONFIG_QCII
+	if (page_want(sm)) {
+		return false;	// a sleeping receiver misses the page
 	}
 #endif
 #if CONFIG_SCAN
@@ -9007,6 +9282,9 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 	}
 	follow_volume(sm);
 	battery_poll(sm, now_ms);
+#if CONFIG_QCII
+	page_service(sm, now_ms);	// before battery saving: a page needs the receiver awake, and early returns still reset it
+#endif
 #if CONFIG_BEEP
 	bool shared = voice_streaming();
 	if (sm->beep_due != BEEP_NONE && (int32_t)(now_ms - sm->beep_due_ms) >= 0) {
@@ -9101,6 +9379,7 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 #if CONFIG_SCAN
 	if (scan_on(&sm->scan) && !sm->ptt && sm->view.state != RS_TX && sm->view.state != RS_TX_DENIED && !sm->hotspot) {
 		uint32_t steps = sm->scan.steps;
+		scan_home_talk = false;
 		scan_service(sm, &st, now_ms);
 		if (sm->scan.steps != steps) {
 			outputs(sm);
@@ -9112,6 +9391,9 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 		scan_talked(&sm->scan, now_ms);	// transmitting: the wait after it starts when it ends
 	}
 #endif
+	else if (scan_home_talk && scan_home(sm) && !sm->hotspot) {
+		scan_talked(&sm->scan, now_ms);	// a zone scan, talking on the selected channel: the same
+	}
 #endif
 #if CONFIG_VOX
 	vox_poll(sm, now_ms);
@@ -9213,6 +9495,12 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 	bool listening = bcast_listening(sm);
 	bool opens = (listening || (sm->view.tone_ok && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&
 		     !parked(&sm->view.ch);
+#if CONFIG_SCAN
+	// The first readings after a retune belong to the channel just left. Opening on them plays that audio
+	// on the new frequency. Wait the settle, then a real signal opens as usual.
+	if (opens && scan_on(&sm->scan) && (uint32_t)(now_ms - sm->scan.tuned_ms) < SCAN_SETTLE_MS)
+		opens = false;
+#endif
 	bool holds = listening || (sm->view.tone_ok && (sq == 0 || st.noise < open_below + RADIO_SQL_HYST_DB));
 
 	if (sm->view.state == RS_IDLE) {

@@ -5,6 +5,7 @@
 // actions on a station, Contacts, Messages, Recent, Channels, Tools, Settings grouped by intent, the talk target
 // picker, information pages and the one confirmation (factory reset, P7).
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "board.h"
 #include "ui_nav.h"
@@ -25,6 +26,7 @@
 #include "hal_time.h"
 #include "radio/tones.h"
 #include "radio/sigtone.h"
+#include "radio/qcii.h"
 #include "radio/mic_gain.h"
 #include "radio/ref_trim.h"
 #include "radio/radio_am.h"
@@ -2528,7 +2530,7 @@ static const ui_scr_def_t chlist_screen = {
 
 enum { CE_NAME, CE_NUMBER, CE_MODE, CE_CODE, CE_RATE, CE_RX, CE_TX, CE_POWER, CE_RX_ONLY, CE_BW, CE_RX_TONE, CE_TX_TONE, CE_VOX,
        CE_BURST, CE_CC, CE_TS, CE_CONTACT, CE_LIST, CE_ID, CE_DMO, CE_BEEP, CE_ALIAS1, CE_ALIAS2, CE_TOT, CE_SCAN, CE_ECO,
-       CE_ZONES, CE_GO, CE_SHARE, CE_SAVE, CE_SAVE_NEW, CE_COUNT, CE_NONE = 0xFF };
+       CE_SELECTIVE, CE_ZONES, CE_GO, CE_SHARE, CE_SAVE, CE_SAVE_NEW, CE_COUNT, CE_NONE = 0xFF };
 
 static channel_t ced_ch;		// what the screen shows (the working copy when editing)
 static uint16_t ced_num;		// its number, 0 = no such channel
@@ -2605,7 +2607,7 @@ static const struct { uint8_t off, len, bit; } ced_fields[CE_ZONES] = {
 	[CE_LIST] = CE_FIELD(listen_list), [CE_ID] = CE_FIELD(dmr_id), [CE_DMO] = CE_FIELD(dmo),
 	[CE_BEEP] = CE_FIELD(no_beep), [CE_ALIAS1] = { offsetof(channel_t, alias_tx), 1, CODEPLUG_ALIAS_TS1_TEXT },
 	[CE_ALIAS2] = { offsetof(channel_t, alias_tx), 1, CODEPLUG_ALIAS_TS2_TEXT }, [CE_TOT] = CE_FIELD(tot_s),
-	[CE_SCAN] = CE_FIELD(scan_skip), [CE_ECO] = CE_FIELD(no_eco),
+	[CE_SCAN] = CE_FIELD(scan_skip), [CE_ECO] = CE_FIELD(no_eco), [CE_SELECTIVE] = CE_FIELD(selective),
 };
 
 // The Mode row's steps, in the order OK goes through them (channel-modes.md 2.4): the plain modes, the air modes, then
@@ -2832,7 +2834,8 @@ static void ced_build(void)
 #endif
 	ced_n = 0;
 	for (uint8_t r = 0; r < CE_COUNT; r++) {
-		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_VOX || r == CE_BURST;
+		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_VOX || r == CE_BURST ||
+			       r == CE_SELECTIVE;
 		bool dmr_only = r >= CE_CC && r <= CE_ALIAS2;
 		bool tone = r == CE_RX_TONE || r == CE_TX_TONE;
 		// P25 and NXDN: no sub-audio tones or width; of the digital rows the talk target and unit ID, P25's
@@ -2846,6 +2849,8 @@ static void ced_build(void)
 		// The radio core skips the burst on a board with no TX tone, so no row for it there (a host board
 		// without a radio keeps the row)
 		if (r == CE_BURST && (!CONFIG_FM_TX_TONES || (board.radio != NULL && board.radio->tx_tone == NULL)))
+			continue;
+		if (r == CE_SELECTIVE && !CONFIG_QCII)
 			continue;
 		if ((r == CE_ZONES || r == CE_GO || r == CE_SHARE || r == CE_SAVE_NEW) && fresh)
 			continue;
@@ -3039,7 +3044,8 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 		TRN(CHAN_LABEL_DIRECT_MODE, "Direct mode"), TRN(CHAN_LABEL_TALK_PERMIT_BEEPS, "Talk permit beeps"),
 		TRN(CHAN_LABEL_TALKER_ALIAS_TS1, "Talker alias TS1"),
 		TRN(CHAN_LABEL_TALKER_ALIAS_TS2, "Talker alias TS2"), TRN(CHAN_LABEL_TX_TIMEOUT, "TX time-out"),
-		TRN(WORD_SCAN, "Scan"), TRN(LABEL_BATTERY_SAVER, "Battery saver"), TRN(TITLE_ZONES, "Zones"),
+		TRN(WORD_SCAN, "Scan"), TRN(LABEL_BATTERY_SAVER, "Battery saver"),
+		TRN(CHAN_LABEL_PAGE, "Page"), TRN(TITLE_ZONES, "Zones"),
 		TRN(CHAN_ROW_TUNE_TO, "Tune to this ch"), TRN(SHARE_ROW_CHANNEL_TO, GLYPH_SHARE " Share channel to..."),
 		TRN(ROW_SAVE, "Save"), TRN(CHAN_ROW_SAVE_AS_NEW, "Save as new channel") };
 	const channel_t *ch = &ced_ch;
@@ -3213,6 +3219,9 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 		break;
 	case CE_ECO:
 		sb_onoff(&b, !ch->no_eco);
+		break;
+	case CE_SELECTIVE:
+		sb_str(&b, ch->selective ? TR(CHAN_VALUE_SELECTIVE, "Selective") : TR(CHAN_VALUE_MONITOR, "Monitor"));
 		break;
 	case CE_ZONES:
 		sb_chinfo_zones(&b, ced_num);
@@ -3690,6 +3699,7 @@ static void chinfo_select(uint16_t i, bool hold)
 	case CE_ALIAS1: c->alias_tx ^= CODEPLUG_ALIAS_TS1_TEXT; break;
 	case CE_ALIAS2: c->alias_tx ^= CODEPLUG_ALIAS_TS2_TEXT; break;
 	case CE_SCAN: c->scan_skip = !c->scan_skip; break;
+	case CE_SELECTIVE: c->selective = !c->selective; break;
 	case CE_ECO: c->no_eco = !c->no_eco; break;
 	case CE_NUMBER: ui_toast(TR(CHAN_TOAST_NUMBER_IS_FIXED, "Save as new channel to use another number")); break;
 #if CONFIG_ZONE_EDIT
@@ -6262,7 +6272,7 @@ void ui_crash_tick(uint32_t now_ms)
 // Every tool keeps its number on every radio and build, so a key path (OK 6 7: Diagnostics; tests/hil/test_ui.py and the
 // user guide) is the same everywhere. The one a radio may not have (Battery) is last, so no radio has a gap; a build
 // without diagnostics skips 7
-enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER, T_COUNT };
+enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER, T_PAGE, T_COUNT };
 
 // A tool this build or radio doesn't have is left out of the list (Battery, Supply on a radio that measures its DC
 // input instead, is left out where the radio measures neither)
@@ -6273,7 +6283,7 @@ static bool tool_shown(uint16_t i)
 		return offer_waiting();	// 0 on the keypad: only while another radio's zone waits
 #endif
 	return (i != T_DIAG || CONFIG_DIAG) && (i != T_BATTERY || board_volts() != BOARD_VOLTS_NONE) &&
-	       i != T_ZONE_OFFER;
+	       (i != T_PAGE || CONFIG_QCII) && i != T_ZONE_OFFER;
 }
 
 static uint16_t tools_last;	// the highest tool's number, found on each count (the list counts before the hint)
@@ -6320,7 +6330,7 @@ static void tools_item(uint16_t row, ui_item_t *it)
 		TRN(TITLE_HOTSPOT, "Hotspot"), TRN(TOOLS_ROW_USB_NETWORK, "USB network"),
 		TRN(TOOLS_ROW_SFR, "Single-freq repeater"), TRN(TITLE_ROAMING, "Roaming"),
 		TRN(TITLE_DIAGNOSTICS, "Diagnostics"), TRX(WORD_APRS, "APRS"), TRN(TITLE_BATTERY, "Battery"),
-		TRN(TOOLS_ROW_SHARES_RECEIVED, "Zones/Chs Received") };
+		TRN(TOOLS_ROW_SHARES_RECEIVED, "Zones/Chs Received"), TRN(TOOLS_ROW_FIRE_PAGE, "Fire page") };
 	uint16_t i = tools_row(row);
 	if (i >= T_COUNT)
 		return;
@@ -6421,6 +6431,7 @@ static void tools_select(uint16_t row, bool hold)
 	case T_ROAM: ui_push(SCR_ROAM, 0); break;
 	case T_APRS: ui_push(SCR_APRS, 0); break;
 	case T_ZONE_OFFER: ui_push(SCR_OFFER, 0); break;
+	case T_PAGE: ui_push(SCR_PAGE, 0); break;
 	default: break;
 	}
 }
@@ -6430,6 +6441,253 @@ static const ui_scr_def_t tools_screen = {
 	.hint_fn = tools_hint,
 	.count = tools_count, .item = tools_item, .select = tools_select,
 };
+
+// ======================= Fire page (Quick Call II, receive only) =======================
+
+#if CONFIG_QCII
+static uint8_t page_slot(void)
+{
+	uint16_t arg = ui_frame()->arg;
+	if (arg == 0 || arg > QCII_SLOTS)
+		return 0xFF;
+	return (uint8_t)(arg - 1u);
+}
+
+static char page_digits[5];
+static uint8_t page_len;
+static uint8_t page_edit_row;
+static uint8_t page_edit_slot = 0xFF;
+
+static void page_edit_clear(void)
+{
+	page_len = 0;
+	page_digits[0] = 0;
+	page_edit_row = 0;
+}
+
+static void page_edit_sync(void)
+{
+	uint8_t slot = page_slot();
+	if (slot != page_edit_slot) {
+		page_edit_clear();
+		page_edit_slot = slot;
+	} else if (page_len != 0 && ui_frame()->focus != page_edit_row) {
+		page_edit_clear();
+	}
+}
+
+static uint16_t page_typed(void)
+{
+	uint16_t v = 0;
+	uint8_t i;
+	for (i = 0; i < page_len; i++)
+		v = (uint16_t)(v * 10u + (uint16_t)(page_digits[i] - '0'));
+	return v;
+}
+
+static void page_hz_text(uint16_t hz, char *buf, size_t n)
+{
+	if (hz == 0)
+		snprintf(buf, n, "----");
+	else
+		snprintf(buf, n, "%u", (unsigned)hz);
+}
+
+static uint16_t page_count(void)
+{
+	return page_slot() == 0xFF ? (uint16_t)(1u + QCII_SLOTS) : 3u;
+}
+
+static void page_item(uint16_t row, ui_item_t *it)
+{
+	uint8_t on, slot = page_slot();
+	qcii_slot_t slots[QCII_SLOTS];
+	char fa[16], fb[16];
+
+	page_edit_sync();
+	qcii_program_get(&on, NULL, slots);
+	if (slot == 0xFF) {
+		if (row == 0) {
+			str_copy(it->label, sizeof it->label, TR(KEYFN_VALUE_MONITOR, "Monitor"));
+			str_copy(it->value, sizeof it->value, on ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off"));
+		} else if (row <= QCII_SLOTS) {
+			qcii_slot_t *s = &slots[row - 1u];
+			snprintf(it->label, sizeof it->label, "%s %u", TR(PAGE_WORD_SLOT, "Slot"), (unsigned)row);
+			page_hz_text(s->a_hz, fa, sizeof fa);
+			page_hz_text(s->b_hz, fb, sizeof fb);
+			if (s->kind == QCII_LONG || (s->kind == QCII_TWO && s->a_hz != 0 && s->a_hz == s->b_hz))
+				snprintf(it->value, sizeof it->value, "%s %s", TR(PAGE_VALUE_LONG, "Long"), fa);
+			else if (s->kind == QCII_TWO)
+				snprintf(it->value, sizeof it->value, "%s / %s", fa, fb);
+			else
+				str_copy(it->value, sizeof it->value, TR(VALUE_OFF, "Off"));
+		}
+		item_num(it, (uint16_t)(row + 1u));
+		return;
+	}
+	{
+		qcii_slot_t *s = &slots[slot];
+		switch (row) {
+		case 0:
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TYPE, "Type"));
+			str_copy(it->value, sizeof it->value, s->kind == QCII_TWO ? TR(PAGE_VALUE_TWO, "2-tone") :
+				s->kind == QCII_LONG ? TR(PAGE_VALUE_LONG, "Long") : TR(VALUE_OFF, "Off"));
+			break;
+		case 1:
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_FIRST, "First Hz"));
+			if (page_edit_row == 1 && page_len != 0) {
+				str_copy(it->value, sizeof it->value, page_digits);
+				it->flags |= UI_ITEM_EDIT;
+			} else if (s->a_hz == 0) {
+				str_copy(it->value, sizeof it->value, "----");
+			} else {
+				snprintf(it->value, sizeof it->value, "%u Hz", (unsigned)s->a_hz);
+			}
+			break;
+		default:
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_SECOND, "Second Hz"));
+			if (page_edit_row == 2 && page_len != 0) {
+				str_copy(it->value, sizeof it->value, page_digits);
+				it->flags |= UI_ITEM_EDIT;
+			} else if (s->b_hz == 0) {
+				str_copy(it->value, sizeof it->value, "----");
+			} else {
+				snprintf(it->value, sizeof it->value, "%u Hz", (unsigned)s->b_hz);
+			}
+			if (s->kind == QCII_LONG)
+				it->flags |= UI_ITEM_DIM;
+			break;
+		}
+		item_num(it, (uint16_t)(row + 1u));
+	}
+}
+
+static void page_select(uint16_t row, bool hold)
+{
+	uint8_t on, audio, slot = page_slot();
+	qcii_slot_t slots[QCII_SLOTS];
+	(void)hold;
+	page_edit_sync();
+	qcii_program_get(&on, &audio, slots);
+	if (slot == 0xFF) {
+		if (row == 0) {
+			qcii_program_set(!on, audio, slots);
+			ui_dirty();
+		} else if (row <= QCII_SLOTS) {
+			ui_push(SCR_PAGE, row);
+		}
+		return;
+	}
+	if (row == 2 && slots[slot].kind == QCII_LONG) {
+		ui_toast(TR(PAGE_LONG_USES_FIRST, "A long tone holds the first tone"));
+		return;
+	}
+	if (row == 0) {
+		uint8_t kind = slots[slot].kind;
+		slots[slot].kind = kind == QCII_OFF ? QCII_TWO : kind == QCII_TWO ? QCII_LONG : QCII_OFF;
+		qcii_program_set(on, audio, slots);
+		ui_dirty();
+	}
+}
+
+static bool page_key(const input_event_t *ev)
+{
+	uint8_t on, audio, slot = page_slot();
+	uint16_t focus;
+	bool press = ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_LONG;
+	qcii_slot_t slots[QCII_SLOTS];
+
+	page_edit_sync();
+	if (slot == 0xFF)
+		return false;
+	focus = ui_frame()->focus;
+	if (focus != 1 && focus != 2)
+		return false;
+	qcii_program_get(&on, &audio, slots);
+	if (focus == 2 && slots[slot].kind == QCII_LONG) {
+		if (press && ((ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) || ev->action == ACT_SELECT)) {
+			ui_toast(TR(PAGE_LONG_USES_FIRST, "A long tone holds the first tone"));
+			return true;
+		}
+		return false;
+	}
+	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9 && press) {
+		char d = (char)('0' + (ev->action - ACT_DIGIT_0));
+		uint16_t v;
+		if (page_edit_row != focus)
+			page_edit_clear();
+		page_edit_row = (uint8_t)focus;
+		if (page_len >= 4)
+			return true;
+		page_digits[page_len++] = d;
+		page_digits[page_len] = 0;
+		v = page_typed();
+		if (v > QCII_HZ_MAX) {
+			page_digits[--page_len] = 0;
+			if (page_len == 0)
+				page_edit_row = 0;
+			ui_toast(TR(PAGE_HZ_RANGE, "Tones go from 250 to 3500"));
+		}
+		ui_dirty();
+		return true;
+	}
+	if (ev->action == ACT_BACK && ev->gesture == GESTURE_PRESS && page_edit_row == focus && page_len > 0) {
+		page_digits[--page_len] = 0;
+		if (page_len == 0)
+			page_edit_row = 0;
+		ui_dirty();
+		return true;
+	}
+	if (ev->action == ACT_SELECT && press && page_edit_row == focus && page_len > 0) {
+		uint16_t v = page_typed();
+		if (v < QCII_HZ_MIN || v > QCII_HZ_MAX) {
+			ui_toast(TR(PAGE_HZ_RANGE, "Tones go from 250 to 3500"));
+			return true;
+		}
+		if (focus == 1)
+			slots[slot].a_hz = v;
+		else
+			slots[slot].b_hz = v;
+		qcii_program_set(on, audio, slots);
+		page_edit_clear();
+		ui_dirty();
+		return true;
+	}
+	return false;
+}
+
+static const char *page_title(void)
+{
+	static char buf[24];
+	uint8_t slot = page_slot();
+	if (slot == 0xFF)
+		return NULL;
+	snprintf(buf, sizeof buf, "%s %u", TR(PAGE_WORD_SLOT, "Slot"), (unsigned)slot + 1u);
+	return buf;
+}
+
+static const char *page_body(void)
+{
+	if (page_slot() != 0xFF)
+		return NULL;
+	return TR(PAGE_BODY, "FM, including scan. On a channel, Page is Monitor or Selective.");
+}
+
+static const char *page_hint(void)
+{
+	if (page_slot() == 0xFF)
+		return TR(PAGE_HINT, "OK changes  Back");
+	return TR(PAGE_HINT_HZ, "Type the Hz  OK sets");
+}
+
+static const ui_scr_def_t page_screen = {
+	.name = "fire-page", .flags = SF_LIST | SF_NUMBERED | SF_HINT_FN,
+	.prefix = TRN(TOOLS_ROW_FIRE_PAGE, "Fire page"),
+	.hint_fn = page_hint,
+	.count = page_count, .item = page_item, .select = page_select, .title = page_title, .body = page_body,
+	.key = page_key,
+};
+#endif
 
 // ======================= Settings by intent (information-architecture.md 6) =======================
 // CONFIG_UI_SETTINGS=n leaves the whole menu out (the settings keep their stored values; qdmr sets them)
@@ -7927,7 +8185,7 @@ static void scan_select(uint16_t i, bool hold)
 		ui_toast(ui_svc_scan_skip() ? TR(SCAN_TOAST_SKIPPED_UNTIL_STOP, "Skipped until the scan stops") :
 			TR(SCAN_TOAST_NOTHING_TO_SKIP, "Nothing to skip yet"));
 	} else if (i == 1) {
-		ui_svc_scan(false);
+		ui_svc_scan_stay();
 		ui_st.scanning = false;
 		ui_go_home();
 		ui_toast(TR(SCAN_TOAST_STOPPED_HERE, "Scan stopped here"));
@@ -8115,5 +8373,8 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 #if CONFIG_DUAL_WATCH
 	[SCR_DUAL] = &ui_dual_screen, [SCR_DUAL_PICK] = &ui_dual_pick_screen,
 	[SCR_DUAL_ZONE] = &ui_dual_zone_screen,
+#endif
+#if CONFIG_QCII
+	[SCR_PAGE] = &page_screen,
 #endif
 };

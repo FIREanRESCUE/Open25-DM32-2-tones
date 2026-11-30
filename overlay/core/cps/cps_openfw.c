@@ -11,6 +11,9 @@
 #include "codeplug/codeplug_kv.h"
 #include "settings/settings.h"
 #include "storage/storage.h"
+#if CONFIG_QCII
+#include "radio/qcii.h"
+#endif
 
 #ifndef RFOUNDRY_GIT
 #define RFOUNDRY_GIT "unknown"
@@ -477,6 +480,44 @@ static void cmd_write(void)
 	}
 }
 
+#if CONFIG_QCII
+// Fire-page tones (qcii.h). Q R reads them. Q W writes them into settings and the live decoder.
+// The Baofeng CPS does not speak this; Open25 CPS does. Other tools never send Q.
+static void cmd_page(size_t n)
+{
+	uint8_t on = 0, audio = 0;
+	qcii_slot_t slots[QCII_SLOTS];
+
+	if (req[1] == 'R') {
+		uint8_t reply[3 + sizeof slots];
+		qcii_program_get(&on, &audio, slots);
+		reply[0] = 'Q';
+		reply[1] = on ? 1u : 0u;
+		reply[2] = audio == QCII_AUDIO_CALL ? 1u : 0u;
+		memcpy(reply + 3, slots, sizeof slots);
+		send(reply, sizeof reply);
+		return;
+	}
+	if (req[1] == 'W' && n >= 4u + sizeof slots) {
+		settings_t *st;
+		uint8_t seq;
+		memcpy(slots, &req[4], sizeof slots);
+		qcii_program_set(req[2] ? 1u : 0u, req[3] ? QCII_AUDIO_CALL : QCII_AUDIO_ALWAYS, slots);
+		seq = qcii_program_capture(&on, &audio, slots);
+		st = settings_begin();
+		st->qcii_on = on;
+		st->qcii_audio = audio;
+		memcpy(st->qcii, slots, sizeof st->qcii);
+		settings_end(last_rx_ms);
+		settings_flush();
+		qcii_program_stored(seq);
+		ack();
+		return;
+	}
+	refuse();
+}
+#endif
+
 // --- C: control. Every reply is '-' ("done") ---
 
 static void cmd_control(void)
@@ -572,6 +613,16 @@ static int needed(void)
 			return -1;
 		}
 		return 2;
+#if CONFIG_QCII
+	case 'Q':
+		if (req_len < 2) {
+			return 0;
+		}
+		if (req[1] == 'W') {
+			return 4 + (int)(sizeof(qcii_slot_t) * QCII_SLOTS);
+		}
+		return 2;
+#endif
 	default:	// D (our data service host commands: not on this radio yet), anything else
 		return -1;
 	}
@@ -598,6 +649,11 @@ static void handle(size_t n)
 		send(r, sizeof(r));
 		break;
 	}
+#if CONFIG_QCII
+	case 'Q':
+		cmd_page(n);
+		break;
+#endif
 	default:
 		refuse();
 		break;
@@ -608,7 +664,11 @@ static void handle(size_t n)
 // burst of noise bytes (0xFC, 0xFE) between requests; answered '-', it was read as the reply to the next request
 static bool junk(uint8_t b)
 {
-	return b != 'R' && b != 'W' && b != 'X' && b != 'C' && b != 'D';
+	return b != 'R' && b != 'W' && b != 'X' && b != 'C' && b != 'D'
+#if CONFIG_QCII
+		&& b != 'Q'
+#endif
+		;
 }
 
 // Take complete requests off the front of the buffer, dropping noise in front of one (counted, never answered). After

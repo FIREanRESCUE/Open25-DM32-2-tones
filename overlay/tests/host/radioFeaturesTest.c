@@ -1244,6 +1244,14 @@ static void test_zone_scan(void)
 	CHECK(n == 12);
 	CHECK(seen[0] == 1 && seen[1] == 4 && seen[2] == 5 && seen[3] == 6 && seen[4] == 0 && seen[5] == 1);
 	CHECK(sm.scan.steps >= 11);
+	// Meanwhile the screens keep the selected channel: the receiver is elsewhere, the view shown is Home
+	for (int i = 0; i < 40 && sm.view.zone_pos == 0; i++) {
+		run(25);
+	}
+	radio_view_t shown = sm.view;
+	radio_sm_shown_view(&sm, &shown);
+	CHECK(sm.view.zone_pos != 0 && shown.zone_pos == 0 && shown.channel_number == 1 &&
+	      strcmp(shown.ch.name, "Home") == 0 && shown.ch.rx_hz == 146520000 && shown.scan == SCAN_ZONE);
 
 	// A signal on "Other": the scan holds there with the squelch open
 	signal_on(0, 145500000, 30, no_tone);
@@ -1251,6 +1259,10 @@ static void test_zone_scan(void)
 		run(25);
 	}
 	CHECK(sm.view.zone_pos == 4 && sm.view.scan_phase == SCAN_PH_HOLD && sm.view.state == RS_RX && hw.audio);
+	// ... and the screens show the channel that has it
+	shown = sm.view;
+	radio_sm_shown_view(&sm, &shown);
+	CHECK(shown.zone_pos == 4 && strcmp(shown.ch.name, "Other") == 0 && shown.state == RS_RX);
 	run(10000);
 	CHECK(sm.view.zone_pos == 4 && sm.view.scan_phase == SCAN_PH_HOLD);	// carrier mode: stays while it lasts
 	// The signal ends: the resume delay, then on
@@ -1276,9 +1288,14 @@ static void test_zone_scan(void)
 	CHECK(!visited);
 	hw.sig[0].hz = 0;
 
-	// Monitor pauses the stepping
+	// Monitor is for the selected channel: the receiver goes there and the stepping pauses
+	for (int i = 0; i < 40 && sm.view.zone_pos == 0; i++) {
+		run(25);
+	}
+	CHECK(sm.view.zone_pos != 0);
 	req(RREQ_MONITOR, 1);
 	uint16_t at = sm.view.zone_pos;
+	CHECK(at == 0);
 	run(2000);
 	CHECK(sm.view.zone_pos == at && sm.view.scan_phase == SCAN_PH_PAUSED);
 	req(RREQ_MONITOR, 0);
@@ -1288,47 +1305,160 @@ static void test_zone_scan(void)
 	// Cancel: back to where it started (Home); the nuisance list is gone with the scan
 	req(RREQ_SCAN, RSCAN_CANCEL);
 	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 0 && sm.view.scan_skipped == 0);
-	// Stop: stays where it is
+	// Stop between signals: no stop to stay on, so the selected channel
 	req(RREQ_SCAN, RSCAN_ZONE);
-	run(400);
-	at = sm.view.zone_pos;
+	CHECK(sm.view.zone_pos != 0);
 	req(RREQ_SCAN, RSCAN_STOP);
 	run(1000);
-	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == at && at != 0);
-	// Toggle starts and stops
-	req(RREQ_SCAN, RSCAN_TOGGLE);
-	CHECK(sm.view.scan == SCAN_ZONE);
-	req(RREQ_SCAN, RSCAN_TOGGLE);
-	CHECK(sm.view.scan == SCAN_OFF);
-	// A channel change by the user stops it
-	req(RREQ_SCAN, RSCAN_ZONE);
-	req(RREQ_CH_STEP, 1);
-	CHECK(sm.view.scan == SCAN_OFF);
-}
-
-static void test_scan_ptt_and_modes(void)
-{
-	start();
-	// PTT while still searching: back to the start channel, transmit there
-	req(RREQ_SCAN, RSCAN_ZONE);
-	run(300);
-	CHECK(sm.view.zone_pos != 0);
-	req(RREQ_PTT, 1);
-	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 0 && sm.view.state == RS_TX && hw.tx_hz == 146520000);
-	req(RREQ_PTT, 0);
-
-	// PTT while held on a signal: talk back on it
+	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 0);
+	// Stop on a signal: stays there
 	signal_on(0, 145500000, 30, no_tone);
 	req(RREQ_SCAN, RSCAN_ZONE);
 	for (int i = 0; i < 200 && sm.view.scan_phase != SCAN_PH_HOLD; i++) {
 		run(25);
 	}
+	req(RREQ_SCAN, RSCAN_STOP);
+	run(1000);
+	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 4);
+	hw.sig[0].hz = 0;
+	run(1000);
+	req(RREQ_ZONE_POS, 0);
+	// Toggle starts and stops
+	req(RREQ_SCAN, RSCAN_TOGGLE);
+	CHECK(sm.view.scan == SCAN_ZONE);
+	req(RREQ_SCAN, RSCAN_TOGGLE);
+	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 0);
+	// A channel change by the user: from the selected channel, and the scan goes on with the new one selected
+	req(RREQ_SCAN, RSCAN_ZONE);
+	run(300);
+	req(RREQ_CH_STEP, 1);
+	CHECK(sm.view.scan == SCAN_ZONE && sm.scan.origin_pos == 1);
+	shown = sm.view;
+	radio_sm_shown_view(&sm, &shown);
+	CHECK(shown.zone_pos == 1 && strcmp(shown.ch.name, "Tone") == 0);
+	// ... and it is the channel the radio powers up on, not the stop the receiver happens to be at
+	settings_t kept;
+	settings_read(&kept);
+	CHECK(sm.view.zone_pos != 1 && kept.zone_pos == 1 && kept.channel == 2);
+	req(RREQ_SCAN, RSCAN_CANCEL);
+	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 1);
+
+	// A channel left out of the scan is still listened to while it is the selected one
+	req(RREQ_ZONE_POS, 2);
+	CHECK(sm.view.zone_pos == 2 && sm.view.ch.scan_skip);
+	req(RREQ_SCAN, RSCAN_ZONE);
+	CHECK(sm.view.scan == SCAN_ZONE);
+	bool home_seen = false, away_seen = false;
+	for (int i = 0; i < 200; i++) {
+		run(25);
+		home_seen |= sm.view.zone_pos == 2;
+		away_seen |= sm.view.zone_pos != 2;
+	}
+	CHECK(home_seen && away_seen);
+	// ... and a call on it holds the scan there
+	signal_on(0, 147000000, 30, no_tone);
+	for (int i = 0; i < 200 && sm.view.scan_phase != SCAN_PH_HOLD; i++) {
+		run(25);
+	}
+	CHECK(sm.view.zone_pos == 2 && sm.view.scan_phase == SCAN_PH_HOLD && hw.audio);
+	hw.sig[0].hz = 0;
+	req(RREQ_SCAN, RSCAN_CANCEL);
+	// Started from another channel it stays left out
+	req(RREQ_ZONE_POS, 0);
+	req(RREQ_SCAN, RSCAN_ZONE);
+	home_seen = false;
+	for (int i = 0; i < 200; i++) {
+		run(25);
+		home_seen |= sm.view.zone_pos == 2;
+	}
+	CHECK(!home_seen);
+	req(RREQ_SCAN, RSCAN_CANCEL);
+}
+
+// A signal near the squelch level: its noise reading is under the level at some polls and over it at others. The
+// scan used to leave at the first poll without a carrier
+static void test_scan_weak_signal(void)
+{
+	start();
+	uint8_t thr = radio_sm_squelch_open_below(RADIO_SQUELCH_DEFAULT);
+	// No tone: the carrier first shows at the poll that ends the listen. The squelch opens later in that poll, so
+	// the stop waits for it and holds
+	req(RREQ_SCAN, RSCAN_ZONE);
+	for (int i = 0; i < 200 && sm.view.zone_pos != 4; i++) {
+		run(25);
+	}
+	CHECK(sm.view.zone_pos == 4);
+	run(125);
+	CHECK(sm.view.zone_pos == 4 && sm.view.scan_phase == SCAN_PH_LISTEN);
+	signal_on(0, 145500000, (uint8_t)(thr - 2), no_tone);
+	run(50);
+	CHECK(sm.view.zone_pos == 4 && sm.view.scan_phase == SCAN_PH_HOLD && hw.audio);
+	hw.sig[0].hz = 0;
+	req(RREQ_SCAN, RSCAN_CANCEL);
+	run(500);
+
+	// The tone channel: over the level at every other reading, and the tone decoded 250 ms in. It holds
+	signal_on(0, 146940000, (uint8_t)(thr - 2), (subtone_t){ TONE_CTCSS, 1230 });
+	req(RREQ_SCAN, RSCAN_ZONE);
+	CHECK(sm.view.zone_pos == 1);
+	bool held = false;
+	for (int i = 1; i <= 24 && !held; i++) {
+		hw.sig[0].noise = (uint8_t)((i & 1) ? thr + 1 : thr - 2);
+		if (i == 10) {
+			hw.sig[0].tone = (subtone_t){ TONE_CTCSS, 1000 };
+		}
+		run(25);
+		held = sm.view.zone_pos == 1 && sm.view.scan_phase == SCAN_PH_HOLD;
+	}
+	CHECK(held && sm.view.tone_ok && hw.audio);
+	hw.sig[0].hz = 0;
+	req(RREQ_SCAN, RSCAN_CANCEL);
+
+	// Nothing there at all: the stop still moves on after the listen, 150 ms a channel
+	run(3000);
+	req(RREQ_ZONE_POS, 0);
+	req(RREQ_SCAN, RSCAN_ZONE);
+	uint32_t steps = sm.scan.steps;
+	run(3000);
+	CHECK(sm.scan.steps - steps >= 18 && sm.scan.holds == 0 && sm.scan.probes == 0);
+	req(RREQ_SCAN, RSCAN_CANCEL);
+}
+
+static void test_scan_ptt_and_modes(void)
+{
+	start();
+	// PTT while still searching: the selected channel, transmit there, and the scan goes on after it
+	req(RREQ_SCAN, RSCAN_ZONE);
+	CHECK(sm.view.zone_pos != 0);
+	req(RREQ_PTT, 1);
+	CHECK(sm.view.scan == SCAN_ZONE && sm.view.zone_pos == 0 && sm.view.state == RS_TX && hw.tx_hz == 146520000);
+	run(3000);
+	CHECK(sm.view.scan == SCAN_ZONE && sm.view.zone_pos == 0 && sm.view.state == RS_TX);
+	req(RREQ_PTT, 0);
+	// After it: the wait on the selected channel, where a reply is heard, then the search again
+	run(1000);
+	CHECK(sm.view.scan == SCAN_ZONE && sm.view.zone_pos == 0 && sm.view.scan_phase == SCAN_PH_RESUME);
+	run(2000);
+	CHECK(sm.view.scan == SCAN_ZONE && sm.view.scan_phase != SCAN_PH_RESUME);
+	req(RREQ_SCAN, RSCAN_CANCEL);
+	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 0);
+
+	// PTT while held on a signal: the selected channel all the same, never the stop
+	signal_on(0, 145500000, 30, no_tone);
+	req(RREQ_SCAN, RSCAN_ZONE);
+	for (int i = 0; i < 200 && sm.view.scan_phase != SCAN_PH_HOLD; i++) {
+		run(25);
+	}
+	CHECK(sm.view.zone_pos == 4);
 	hw.sig[0].hz = 0;
 	run(100);			// the signal ended: resume delay
 	CHECK(sm.view.scan_phase == SCAN_PH_RESUME);
 	req(RREQ_PTT, 1);
-	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 4 && hw.tx_hz == 145500000);
+	CHECK(sm.view.scan == SCAN_ZONE && sm.view.zone_pos == 0 && hw.tx_hz == 146520000);
 	req(RREQ_PTT, 0);
+	run(100);
+	req(RREQ_SCAN, RSCAN_CANCEL);
+	CHECK(sm.view.scan == SCAN_OFF && sm.view.zone_pos == 0);
 
 	// Tone channel: a carrier without our tone is probed, then left; with the tone it holds
 	req(RREQ_ZONE_POS, 0);
@@ -1338,6 +1468,8 @@ static void test_scan_ptt_and_modes(void)
 	run(250);
 	CHECK(sm.view.zone_pos == 1 && sm.view.scan_phase == SCAN_PH_PROBE);
 	run(400);
+	CHECK(sm.view.zone_pos == 1 && sm.view.scan_phase == SCAN_PH_PROBE);	// a weak signal's tone gets 600 ms
+	run(300);
 	CHECK(sm.view.zone_pos != 1);
 	hw.sig[0].tone = (subtone_t){ TONE_CTCSS, 1000 };
 	for (int i = 0; i < 400 && !(sm.view.zone_pos == 1 && sm.view.scan_phase == SCAN_PH_HOLD); i++) {
@@ -1552,8 +1684,14 @@ static void test_mixed_scan(void)
 	CHECK(sm.view.zone_pos == 5);
 	run(1000);
 	CHECK(sm.view.scan_phase == SCAN_PH_RESUME);
-	run(1500);
-	CHECK(sm.view.zone_pos != 5);
+	// The resume delay, then on (seen as it leaves: the carrier is still up, and a shorter stop brings the scan round
+	// to this channel again within the old fixed wait)
+	bool left = false;
+	for (int i = 0; i < 60 && !left; i++) {
+		run(25);
+		left = sm.view.zone_pos != 5;
+	}
+	CHECK(left);
 	req(RREQ_SCAN, RSCAN_STOP);
 	hw.sig[0].hz = 0;
 }
@@ -4624,6 +4762,7 @@ int main(void)
 	test_beep_custom();
 	test_vibe_module();
 	test_zone_scan();
+	test_scan_weak_signal();
 	test_scan_ptt_and_modes();
 	test_vfo_scan();
 	test_mixed_scan();
