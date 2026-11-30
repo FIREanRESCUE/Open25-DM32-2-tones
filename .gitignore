@@ -5,6 +5,7 @@ build/
 __pycache__/
 *.pyc
 *.bin
+!firmware/*.bin
 *.elf
 *.map
 *.o
