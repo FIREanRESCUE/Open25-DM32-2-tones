@@ -119,9 +119,12 @@ int main(void)
 	qcii_set_slots(true, slots, QCII_SLOTS);
 	now = 1000;
 	at = -1;
+	check(!qcii_busy(), "idle does not hold a scan");
 	check(play(1.0, 330.5, 8000.0, &now, &at) < 0, "tone A alone does not match");
+	check(qcii_busy(), "tone A holds a scan");
 	check(!qcii_alert_get(&alert, now), "no alert yet");
 	check(play(2.0, 539.0, 8000.0, &now, &at) == 0, "two-tone matches during B");
+	check(!qcii_busy(), "a matched page lets a scan move on");
 	check(at > 1000 + 1800 && at < 1000 + 3200, "match is during the second tone");
 	check(qcii_alert_get(&alert, now) && alert.kind == QCII_TWO && alert.a == 0 && alert.b == 9, "alert tones");
 	check(qcii_hold_open(now) && qcii_hold_open(now + 44000) && !qcii_hold_open(now + 46000), "speaker hold");
@@ -131,6 +134,7 @@ int main(void)
 	qcii_reset();
 	now = 5000;
 	check(play_pair(0.4, 330.5, 3.0, 539.0, &now) < 0, "short first tone");
+	check(!qcii_busy(), "a failed page does not hold a scan");
 	qcii_reset();
 	now = 9000;
 	check(play_pair(1.0, 330.5, 3.0, 600.9, &now) < 0, "wrong second tone");

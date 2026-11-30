@@ -38,7 +38,11 @@ void qcii_set_slots(bool on, const qcii_slot_t *slots, uint8_t n);
 void qcii_reset(void);
 int qcii_feed(const int16_t *pcm, unsigned n, uint32_t now_ms);
 bool qcii_active(void);
+// A selected tone has started and the pair or long tone has not finished or failed. Scan stays on the channel.
+bool qcii_busy(void);
 bool qcii_hold_open(uint32_t now_ms);	// about 45 s after a match, so the voice that follows is heard
+// An FM scan stop must last at least this long, or the radio steps off before one tone block (128 ms) is in.
+#define QCII_SCAN_DWELL_MS	400
 bool qcii_alert_get(qcii_alert_t *out, uint32_t now_ms);
 
 // The screen edits this copy. The radio task applies it and writes it back to settings.

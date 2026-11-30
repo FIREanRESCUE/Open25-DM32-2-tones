@@ -4173,6 +4173,9 @@ static void dmr_end(radio_sm_t *sm) { (void)sm; }
 
 // --- Scan (radio/scan.c decides; this tunes) ---
 #if CONFIG_SCAN
+#if CONFIG_QCII
+static bool page_want(const radio_sm_t *sm);
+#endif
 // A channel scan and dual watch can listen to (number: where it is stored, 0 the VFO): not parked, and one a stop can
 // judge. A P25 trunked channel is left out: it follows its system's control channel, nothing a stop of a few hundred
 // milliseconds decides, and so is a Tier III one. An NXDN channel at a rate the board's air interface can't receive hears nothing
@@ -4919,6 +4922,11 @@ static bool dual_wait_service(radio_sm_t *sm, const radio_status_t *st, uint32_t
 	sc->cfg.delay_ms = sm->set.dual_delay_ms;	// a new setting applies at once
 	if (sm->dual_peek) {
 		uint32_t since = now_ms - sc->tuned_ms;
+#if CONFIG_QCII
+		// A page on this look: stay until the tones finish and the voice hold ends, then the look ends as usual.
+		if (page_want(sm) && (qcii_busy() || qcii_hold_open(now_ms)))
+			return true;
+#endif
 		if (since >= SCAN_SETTLE_MS && carrier_heard(sm, st->noise)) {
 			sm->dual_peek_heard = true;
 		}
@@ -4976,10 +4984,25 @@ static bool dmr_strength_heard(const radio_sm_t *sm, int16_t rssi_dbm)
 }
 #endif
 
+#if CONFIG_QCII
+// The stored dwell, or long enough to hear one paging-tone block when Fire page is listening.
+static uint16_t scan_dwell_now(const radio_sm_t *sm)
+{
+	uint16_t dwell = sm->set.scan_dwell_ms < SCAN_SETTLE_MS ? SCAN_SETTLE_MS : sm->set.scan_dwell_ms;
+	if (page_want(sm) && dwell < QCII_SCAN_DWELL_MS)
+		dwell = QCII_SCAN_DWELL_MS;
+	return dwell;
+}
+#endif
+
 // Every poll while scanning: pause on the monitor, what the receiver hears, move on
 static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_ms)
 {
 	scan_t *sc = &sm->scan;
+#if CONFIG_QCII
+	bool page = page_want(sm);
+	sc->cfg.dwell_ms = scan_dwell_now(sm);
+#endif
 #if CONFIG_DUAL_WATCH
 	if (sc->kind == SCAN_DUAL && board.rx2 != NULL && rx2_service(sm, now_ms)) {
 		scan_publish(sm);
@@ -4990,7 +5013,12 @@ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_
 		return;
 	}
 #endif
+	// A paging tone in progress is not a carrier yet. Pausing keeps this stop until the pair finishes or fails.
+#if CONFIG_QCII
+	scan_pause(sc, sm->view.monitor || (page && qcii_busy()), now_ms);
+#else
 	scan_pause(sc, sm->view.monitor, now_ms);
+#endif
 	bool dmr = sm->view.ch.mode == RADIO_MODE_DMR;
 	bool air = air_mode(sm->view.ch.mode);
 	bool carrier = carrier_heard(sm, st->noise);
@@ -5037,6 +5065,11 @@ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_
 #endif
 	{
 		active = sm->view.state == RS_RX && (sm->view.squelch != 0 || carrier);
+#if CONFIG_QCII
+		// A matched page opens the speaker with no CTCSS. Hold the stop the same way a signal does.
+		if (page && qcii_hold_open(now_ms))
+			active = true;
+#endif
 	}
 	sc->cfg.probe_ms = dmr ? RADIO_SCAN_DMR_PROBE_MS : air ? RADIO_SCAN_AIR_PROBE_MS :
 			   tone_needed(sm) ? RADIO_SCAN_FM_PROBE_MS : 0;
@@ -8839,10 +8872,7 @@ static bool page_want(const radio_sm_t *sm)
 		return false;
 	if (sm->view.state == RS_TX)
 		return false;
-#if CONFIG_SCAN
-	if (scan_on(&sm->scan))
-		return false;
-#endif
+	// Scan stays. scan_service lengthens an FM stop and pauses it while a tone is in progress, then holds a match.
 #if CONFIG_APRS_AFSK
 	if (sm->aprs_phase != APRS_RF_OFF)
 		return false;

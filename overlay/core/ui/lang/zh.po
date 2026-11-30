@@ -3506,8 +3506,8 @@ msgstr "长音只用第一音"
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_BODY"
-msgid "FM only. A match plays an alert and opens the speaker."
-msgstr "仅 FM。匹配后播放警报，打开声音。"
+msgid "FM only, including scan. A match plays an alert and opens the speaker."
+msgstr "仅 FM，扫描时听。匹配后播放警报，打开声音。"
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_HINT"

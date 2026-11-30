@@ -260,6 +260,19 @@ bool qcii_active(void)
 	return false;
 }
 
+bool qcii_busy(void)
+{
+	uint8_t i;
+	if (!monitor_on)
+		return false;
+	for (i = 0; i < QCII_SLOTS; i++) {
+		uint8_t st = rt[i].state;
+		if (st == ST_A || st == ST_GAP || st == ST_B || st == ST_LONG)
+			return true;
+	}
+	return false;
+}
+
 static void publish(uint8_t kind, uint8_t a, uint8_t b, uint32_t now)
 {
 	alert_seq++;

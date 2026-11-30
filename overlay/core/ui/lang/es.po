@@ -3504,8 +3504,8 @@ msgstr "Un tono largo mantiene el primero"
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_BODY"
-msgid "FM only. A match plays an alert and opens the speaker."
-msgstr "Solo FM. Una coincidencia toca una alerta y abre el altavoz."
+msgid "FM only, including scan. A match plays an alert and opens the speaker."
+msgstr "Solo FM, también al escanear. Una coincidencia toca una alerta y abre el altavoz."
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_HINT"

@@ -200,7 +200,7 @@
       "mode": "100644"
     },
     "core/radio/radio_sm.c": {
-      "sha256": "8d2e997e907e2752a69c73ca575f67e67e9cff9961d5e53738ac05083cd243d4",
+      "sha256": "0fe281ef372540f6bf91a803f68e8993a9849abe30cf54ae19a3f3ea7ce0fae0",
       "mode": "100644"
     },
     "core/settings/settings.h": {
@@ -208,23 +208,23 @@
       "mode": "100644"
     },
     "core/ui/lang/es.po": {
-      "sha256": "4820e9da0e57348c75c019ff0ac2967f8f448601109d2b1265a6e3b4dc652e60",
+      "sha256": "7b48860d775e91402fc0f7f856472fedeb8a949237c186f0b12b8c835aafa191",
       "mode": "100644"
     },
     "core/ui/lang/fr.po": {
-      "sha256": "d4d53afa2c8493c4b666dee761483cf6f45d2ea958f51001cd8d5f64f8cf4828",
+      "sha256": "8a12162e966f7ab408ba2f2712a37065becacb1b32d40daad96fd86147d8eb8a",
       "mode": "100644"
     },
     "core/ui/lang/it.po": {
-      "sha256": "3e1477d89db2e72ea2f88bb352f8550e761aca117bd35a3a96f0ebef4db59c85",
+      "sha256": "4221723e43ba1e6c93897a9808706a73451db85ab883d306d2ad1c7bbb55d6a2",
       "mode": "100644"
     },
     "core/ui/lang/zh.po": {
-      "sha256": "35c85aa30562f331abc953359956216cd86fbcf38664cf53d548a0f7328230af",
+      "sha256": "acbc59a22e1b6d3411b64934a9adb5380375a2eafc29a87cdcffc9d3da820edc",
       "mode": "100644"
     },
     "core/ui/ui_menus.c": {
-      "sha256": "cf33aa58ad0cd862d1096f80d1e034ccb73afaf1589d512f28b60c644ebe614a",
+      "sha256": "0a5d30d7399b04edb8b88b0b4689a4085b162f4026488d43f29f958c7738b6f8",
       "mode": "100644"
     },
     "core/ui/ui_screens.c": {
@@ -368,11 +368,11 @@
       "mode": "100644"
     },
     "core/radio/qcii.c": {
-      "sha256": "2ca58f8b7a4df44b2432887849929ac51194f7d39e767239af51600abe11cb2e",
+      "sha256": "f09dcb253cd1c3fc3ba7b74cc8b31e4b9c01fbe078b93f6c12005b6e9e9ab27b",
       "mode": "100644"
     },
     "core/radio/qcii.h": {
-      "sha256": "db591f6ffd486d3a0e34e15d7a81fd74d2fb4ca12271df8c468eff1ab65ad65c",
+      "sha256": "3595fde319d4eb6f33763e66c108b1ffc3d468f88a6b175270de9c1b6fc29625",
       "mode": "100644"
     },
     "core/ui/ui_nav.h": {
@@ -388,7 +388,7 @@
       "mode": "100644"
     },
     "tests/host/qciiTest.c": {
-      "sha256": "65c58af55c48ec5fef8139c8513747324d05841b43eb0e3d1cb08b110b100a1e",
+      "sha256": "bb382c420cbfb67b644fc4e1198f450fd7f3a329dbbfa3d6779ba6521ca7988d",
       "mode": "100644"
     },
     "core/settings/settings.c": {

@@ -6584,7 +6584,7 @@ static const char *page_body(void)
 {
 	if (page_slot() != 0xFF)
 		return NULL;
-	return TR(PAGE_BODY, "FM only. A match plays an alert and opens the speaker.");
+	return TR(PAGE_BODY, "FM only, including scan. A match plays an alert and opens the speaker.");
 }
 
 static const ui_scr_def_t page_screen = {
