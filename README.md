@@ -36,12 +36,11 @@ audio is playing. Everything in the caution below applies to this fork too.
 
 ### Install this firmware
 
-Write the `.bin` with the **stock Baofeng DM-32UV CPS**, the same Windows program
-used for a stock radio. Open **Tools → Firmware Upgrade** (some copies of the CPS
-label it **Firmware Update**) and select the file below. That is the same upgrade
-used for a regular Baofeng firmware file. When the write finishes, program the
-radio with [Open25 CPS](cps/README.md) in this repository, with the radio turned
-on normally.
+Write the `.bin` with the stock Baofeng DM-32UV DMR CPS, version 1.45:
+[Baofeng_DM-32UV_CPS_v1.45.zip](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
+The firmware updater is under **Tools** in that program. Select the file below.
+When the write finishes, program the radio with [Open25 CPS](cps/README.md) in
+this repository, with the radio turned on normally.
 
 **What you need**
 
@@ -51,13 +50,13 @@ on normally.
   SHA-256 `f645978939a102edd38de6b2dc379e5c718d35eac00dbec9dea2829e0f6e2ab5`
   (997,124 bytes). It includes the DMR voice codec from Baofeng's published
   DM-32UV stock firmware.
-- The stock Baofeng DM-32UV CPS.
+- [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
 - The radio's USB programming cable in the K1 jack (the USB-C socket only charges).
 
 **Steps**
 
-1. Open the stock Baofeng DM-32UV CPS. Choose **Tools → Firmware Upgrade** and
-   select `open25-classic-two-tone-2026-11-30-BFUV32.bin`.
+1. Install and open Baofeng DM-32UV CPS v1.45. Choose **Tools**, then the
+   firmware updater, and select `open25-classic-two-tone-2026-11-30-BFUV32.bin`.
 2. Turn the radio **off**. Hold **PTT** and the **side key below PTT** (SK1), then
    turn the radio **on** while holding both. A steady green light means update
    mode. Connect the programming cable.
@@ -70,8 +69,10 @@ on normally.
 [Flasher v3](https://kd8zmm.com/open25-dm32/v3/firmware.html), the application ZIP
 on the release, and the browser Classic CPS and Next CPS. A radio written that
 way does not answer Open25 CPS. Those browser tools then report that MFKV is not
-migrating and that the radio is native. Write the `.bin` again with the stock
-CPS firmware upgrade, power-cycle, and use Open25 CPS.
+migrating and that the radio is native. Write the `.bin` again with the
+firmware updater under **Tools** in
+[CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip),
+power-cycle, and use Open25 CPS.
 
 To go back to stock, repeat these steps with Baofeng's published stock `.bin`.
 
@@ -180,7 +181,9 @@ released r14, use the `classic-0.1.0-rc1-r14` tag.
 For **this repository**, follow [Install this firmware](#install-this-firmware)
 above. The file to write is
 [`firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin`](firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin),
-using the stock Baofeng DM-32UV CPS **Tools → Firmware Upgrade**. Then program
+using the firmware updater under **Tools** in
+[Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
+Then program
 the radio with [Open25 CPS](cps/README.md).
 
 Flasher v3 and the browser Classic and Next CPS are how the upstream project
