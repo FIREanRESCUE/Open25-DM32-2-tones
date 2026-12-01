@@ -5,6 +5,12 @@
 
 A desktop programmer for a DM-32UV running the firmware in this repository. The
 stock Baofeng CPS speaks a different protocol and cannot read this firmware.
+Use the stock CPS only to write
+[`firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin`](../firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin)
+through **Tools → Firmware Upgrade**. Flasher v3 does not install that file. If
+Read radio fails and a browser CPS says MFKV is not migrating, or that the radio
+is native, write the `.bin` again with the stock CPS firmware upgrade,
+power-cycle, and read from here with the radio on normally.
 
 ## What it needs
 
