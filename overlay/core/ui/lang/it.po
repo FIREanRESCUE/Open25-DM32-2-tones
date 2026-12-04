@@ -3492,7 +3492,7 @@ msgctxt "PAGE_WORD_SLOT"
 msgid "Slot"
 msgstr ""
 
-#: core/ui/ui_menus.c
+#: core/ui/ui_menus.c core/ui/ui_screens.c
 msgctxt "PAGE_VALUE_LONG"
 msgid "Long"
 msgstr ""
@@ -4548,6 +4548,11 @@ msgid "ROAM"
 msgstr "ROAM"
 
 #: core/ui/ui_screens.c
+msgctxt "TOP_CHIP_SELECTIVE"
+msgid "SEL"
+msgstr ""
+
+#: core/ui/ui_screens.c
 msgctxt "HOME_STATE_P25T_HUNT"
 msgid "Finding system"
 msgstr "Ricerca sistema"
@@ -5053,6 +5058,11 @@ msgid "MON: digital monitor"
 msgstr "MON: monitor digitale"
 
 #: core/ui/ui_screens.c
+msgctxt "ACTIVITY_PAGE"
+msgid "Page "
+msgstr ""
+
+#: core/ui/ui_screens.c
 msgctxt "ACTIVITY_STATE_SQUELCH_OPEN"
 msgid "Squelch open"
 msgstr "Squelch aperto"
@@ -5363,14 +5373,19 @@ msgid "Copy"
 msgstr "Copia"
 
 #: core/ui/ui_screens.c
+msgctxt "VALUE_SPLIT"
+msgid "Split"
+msgstr "Split"
+
+#: core/ui/ui_screens.c
 msgctxt "QUICK_VALUE_ALL"
 msgid "All"
 msgstr "Tutti"
 
 #: core/ui/ui_screens.c
 msgctxt "QUICK_HINT_SPLIT"
-msgid "{Up/Dn: +/- offset  Type: TX freq|Up/Dn +/- offset  0-9 TX freq|Up/Dn offset  0-9 TX freq|Up/Dn +/-  0-9 TX freq}"
-msgstr "{Su/Giù: +/- scarto  Digita: freq. TX|Su/Giù +/- scarto  0-9 freq. TX|Su/Giù scarto  0-9 freq. TX|Su/Giù +/-  0-9 freq. TX}"
+msgid "{Up/Dn: TX step  Type: TX freq|Up/Dn step  0-9 TX freq|Up/Dn step  0-9 TX|Up/Dn  0-9 TX}"
+msgstr "{Su/Giù: passo TX  Digita: freq. TX|Su/Giù passo  0-9 freq. TX|Su/Giù passo  0-9 TX|Su/Giù  0-9 TX}"
 
 #: core/ui/ui_screens.c
 msgctxt "QUICK_HINT_OK_SETS"

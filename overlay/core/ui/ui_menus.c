@@ -3115,14 +3115,6 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 		break;
 	case CE_TX:
 		sb_freq(&b, ch->tx_hz);
-		if (ch->tx_hz != ch->rx_hz) {
-			// The repeater offset: "+5 MHz", "-600 kHz"
-			int32_t off_khz = (int32_t)(ch->tx_hz / 1000u) - (int32_t)(ch->rx_hz / 1000u);
-			bool mhz = off_khz % 1000 == 0;
-			sb_str(&b, off_khz > 0 ? " +" : " ");
-			sb_i32(&b, mhz ? off_khz / 1000 : off_khz);
-			sb_str(&b, mhz ? " MHz" : " kHz");
-		}
 		break;
 	case CE_POWER:
 #if CONFIG_CHANNEL_EDIT
@@ -3492,10 +3484,9 @@ static void ced_commit(void)
 		if (hz == 0)
 			return;
 		if (ced_edit == CE_RX) {
-			// TX moves with RX, keeping a repeater's offset within one transmit band; a move to another band (or a
-			// channel with no TX frequency) makes TX RX
-			uint32_t tx = c->tx_hz - c->rx_hz + hz;
-			c->tx_hz = board_offset_carries(c->rx_hz, hz, tx) ? tx : hz;
+			// Simplex TX moves with RX; a TX the user set stays as it is
+			if (c->tx_hz == c->rx_hz)
+				c->tx_hz = hz;
 			c->rx_hz = hz;
 			ced_rx_band(c);
 		} else {
