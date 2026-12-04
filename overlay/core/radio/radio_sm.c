@@ -997,13 +997,11 @@ static uint32_t vfo_default_hz(void)
 	return board_band_count() > 0 ? board.bands[0].lo_hz : 0;
 }
 
-// A new RX frequency. A split VFO keeps its offset within one transmit band (board_offset_carries); otherwise it is
-// simplex
+// A new RX frequency. The TX frequency stays as the user set it; only a simplex VFO (TX on RX) moves with RX
 static void vfo_set_hz(radio_sm_t *sm, uint32_t hz)
 {
-	uint32_t tx = sm->vfo_ch.tx_hz - sm->vfo_ch.rx_hz + hz;
-	if (!sm->vfo_seeded || !board_offset_carries(sm->vfo_ch.rx_hz, hz, tx))
-		tx = hz;
+	bool simplex = !sm->vfo_seeded || sm->vfo_ch.tx_hz == sm->vfo_ch.rx_hz;
+	uint32_t tx = simplex ? hz : sm->vfo_ch.tx_hz;
 	sm->vfo_ch.rx_hz = hz;
 	sm->vfo_ch.tx_hz = tx;
 	sm->vfo_seeded = true;
