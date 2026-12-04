@@ -6445,6 +6445,13 @@ static const ui_scr_def_t tools_screen = {
 // ======================= Fire page (Quick Call II, receive only) =======================
 
 #if CONFIG_QCII
+#define PAGE_ARG_TIMES		(QCII_SLOTS + 1u)
+
+static bool page_is_times(void)
+{
+	return ui_frame()->arg == PAGE_ARG_TIMES;
+}
+
 static uint8_t page_slot(void)
 {
 	uint16_t arg = ui_frame()->arg;
@@ -6457,6 +6464,8 @@ static char page_digits[5];
 static uint8_t page_len;
 static uint8_t page_edit_row;
 static uint8_t page_edit_slot = 0xFF;
+static uint8_t page_time_row = 0xFF;
+static uint8_t page_time_val;
 
 static void page_edit_clear(void)
 {
@@ -6474,6 +6483,8 @@ static void page_edit_sync(void)
 	} else if (page_len != 0 && ui_frame()->focus != page_edit_row) {
 		page_edit_clear();
 	}
+	if (!page_is_times() || (page_time_row != 0xFF && ui_frame()->focus != page_time_row))
+		page_time_row = 0xFF;
 }
 
 static uint16_t page_typed(void)
@@ -6493,18 +6504,64 @@ static void page_hz_text(uint16_t hz, char *buf, size_t n)
 		snprintf(buf, n, "%u", (unsigned)hz);
 }
 
+static void page_ds_text(uint8_t ds, char *buf, size_t n)
+{
+	snprintf(buf, n, "%u.%u s", (unsigned)(ds / 10u), (unsigned)(ds % 10u));
+}
+
+static void page_time_bounds(uint16_t row, uint8_t *lo, uint8_t *hi, uint8_t *step)
+{
+	if (row == 0) {
+		*lo = QCII_A_DS_MIN;
+		*hi = QCII_A_DS_MAX;
+		*step = 1u;
+	} else if (row == 1) {
+		*lo = QCII_B_DS_MIN;
+		*hi = QCII_B_DS_MAX;
+		*step = 1u;
+	} else {
+		*lo = QCII_LONG_DS_MIN;
+		*hi = QCII_LONG_DS_MAX;
+		*step = 5u;
+	}
+}
+
 static uint16_t page_count(void)
 {
-	return page_slot() == 0xFF ? (uint16_t)(1u + QCII_SLOTS) : 3u;
+	if (page_is_times())
+		return 3u;
+	return page_slot() == 0xFF ? (uint16_t)(2u + QCII_SLOTS) : 3u;
 }
 
 static void page_item(uint16_t row, ui_item_t *it)
 {
 	uint8_t on, slot = page_slot();
 	qcii_slot_t slots[QCII_SLOTS];
+	qcii_times_t times;
 	char fa[16], fb[16];
 
 	page_edit_sync();
+	if (page_is_times()) {
+		uint8_t ds;
+		qcii_program_get_times(&times);
+		if (row == 0) {
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TONE_A, "Tone A"));
+			ds = times.a_ds;
+		} else if (row == 1) {
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TONE_B, "Tone B"));
+			ds = times.b_ds;
+		} else {
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TONE_LONG, "Long tone"));
+			ds = times.long_ds;
+		}
+		if (page_time_row == row) {
+			ds = page_time_val;
+			it->flags |= UI_ITEM_EDIT;
+		}
+		page_ds_text(ds, it->value, sizeof it->value);
+		item_num(it, (uint16_t)(row + 1u));
+		return;
+	}
 	qcii_program_get(&on, NULL, slots);
 	if (slot == 0xFF) {
 		if (row == 0) {
@@ -6521,6 +6578,13 @@ static void page_item(uint16_t row, ui_item_t *it)
 				snprintf(it->value, sizeof it->value, "%s / %s", fa, fb);
 			else
 				str_copy(it->value, sizeof it->value, TR(VALUE_OFF, "Off"));
+		} else {
+			qcii_program_get_times(&times);
+			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TIMES, "Tone times"));
+			snprintf(it->value, sizeof it->value, "%u.%u/%u.%u/%u.%us",
+				(unsigned)(times.a_ds / 10u), (unsigned)(times.a_ds % 10u),
+				(unsigned)(times.b_ds / 10u), (unsigned)(times.b_ds % 10u),
+				(unsigned)(times.long_ds / 10u), (unsigned)(times.long_ds % 10u));
 		}
 		item_num(it, (uint16_t)(row + 1u));
 		return;
@@ -6568,6 +6632,25 @@ static void page_select(uint16_t row, bool hold)
 	qcii_slot_t slots[QCII_SLOTS];
 	(void)hold;
 	page_edit_sync();
+	if (page_is_times()) {
+		qcii_times_t times;
+		qcii_program_get_times(&times);
+		if (page_time_row == row) {
+			if (row == 0)
+				times.a_ds = page_time_val;
+			else if (row == 1)
+				times.b_ds = page_time_val;
+			else
+				times.long_ds = page_time_val;
+			qcii_program_set_times(&times);
+			page_time_row = 0xFF;
+		} else {
+			page_time_row = (uint8_t)row;
+			page_time_val = row == 0 ? times.a_ds : row == 1 ? times.b_ds : times.long_ds;
+		}
+		ui_dirty();
+		return;
+	}
 	qcii_program_get(&on, &audio, slots);
 	if (slot == 0xFF) {
 		if (row == 0) {
@@ -6575,6 +6658,8 @@ static void page_select(uint16_t row, bool hold)
 			ui_dirty();
 		} else if (row <= QCII_SLOTS) {
 			ui_push(SCR_PAGE, row);
+		} else {
+			ui_push(SCR_PAGE, PAGE_ARG_TIMES);
 		}
 		return;
 	}
@@ -6598,6 +6683,31 @@ static bool page_key(const input_event_t *ev)
 	qcii_slot_t slots[QCII_SLOTS];
 
 	page_edit_sync();
+	if (page_is_times()) {
+		if (page_time_row == 0xFF)
+			return false;
+		int dir = ev->action == ACT_NAV_UP ? 1 : ev->action == ACT_NAV_DOWN ? -1 :
+			ev->action == ACT_ENC_STEP ? (ev->value > 0 ? 1 : -1) : 0;
+		if (dir != 0 && ev->gesture != GESTURE_UP) {
+			uint8_t lo, hi, step;
+			int32_t v;
+			page_time_bounds(page_time_row, &lo, &hi, &step);
+			v = (int32_t)page_time_val + dir * (int32_t)step;
+			if (v < (int32_t)lo)
+				v = lo;
+			else if (v > (int32_t)hi)
+				v = hi;
+			page_time_val = (uint8_t)v;
+			ui_dirty();
+			return true;
+		}
+		if (ev->action == ACT_BACK && ev->gesture == GESTURE_PRESS) {
+			page_time_row = 0xFF;
+			ui_dirty();
+			return true;
+		}
+		return false;
+	}
 	if (slot == 0xFF)
 		return false;
 	focus = ui_frame()->focus;
@@ -6659,7 +6769,10 @@ static bool page_key(const input_event_t *ev)
 static const char *page_title(void)
 {
 	static char buf[24];
-	uint8_t slot = page_slot();
+	uint8_t slot;
+	if (page_is_times())
+		return TR(PAGE_ROW_TIMES, "Tone times");
+	slot = page_slot();
 	if (slot == 0xFF)
 		return NULL;
 	snprintf(buf, sizeof buf, "%s %u", TR(PAGE_WORD_SLOT, "Slot"), (unsigned)slot + 1u);
@@ -6668,13 +6781,15 @@ static const char *page_title(void)
 
 static const char *page_body(void)
 {
-	if (page_slot() != 0xFF)
+	if (page_is_times() || page_slot() != 0xFF)
 		return NULL;
 	return TR(PAGE_BODY, "FM, including scan. On a channel, Page is Monitor or Selective.");
 }
 
 static const char *page_hint(void)
 {
+	if (page_is_times())
+		return page_time_row != 0xFF ? TR(PAGE_HINT_TIME, "Up/Down  OK sets") : TR(PAGE_HINT, "OK changes  Back");
 	if (page_slot() == 0xFF)
 		return TR(PAGE_HINT, "OK changes  Back");
 	return TR(PAGE_HINT_HZ, "Type the Hz  OK sets");

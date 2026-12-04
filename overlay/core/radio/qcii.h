@@ -19,12 +19,29 @@
 #define QCII_AUDIO_ALWAYS	0	// hear the channel, and alert when a tone matches
 #define QCII_AUDIO_CALL		1	// stay quiet until a tone matches, then play the voice
 
+// Minimum tone durations in tenths of a second (0 = default). Rounded to 128 ms decode blocks.
+#define QCII_A_DS_MIN		3u	// 0.3 s
+#define QCII_A_DS_MAX		30u	// 3.0 s
+#define QCII_A_DS_DEF		8u	// 0.8 s (6 blocks = 768 ms for a 1.0 s first tone)
+#define QCII_B_DS_MIN		5u	// 0.5 s
+#define QCII_B_DS_MAX		50u	// 5.0 s
+#define QCII_B_DS_DEF		15u	// 1.5 s (12 blocks = 1536 ms for a 3.0 s second tone)
+#define QCII_LONG_DS_MIN	20u	// 2.0 s
+#define QCII_LONG_DS_MAX	100u	// 10.0 s
+#define QCII_LONG_DS_DEF	60u	// 6.0 s (47 blocks = 6016 ms for an 8.0 s long tone)
+
 typedef struct {
 	uint8_t kind;		// QCII_OFF, QCII_TWO or QCII_LONG
 	uint8_t pad;
 	uint16_t a_hz;		// first tone, Hz. 0 = not set. The same tone twice is a long tone
 	uint16_t b_hz;		// second tone; ignored for a long tone
 } qcii_slot_t;
+
+typedef struct {
+	uint8_t a_ds;		// minimum Tone A duration in tenths of a second (0 = default)
+	uint8_t b_ds;		// minimum Tone B duration in tenths of a second (0 = default)
+	uint8_t long_ds;	// minimum Long tone duration in tenths of a second (0 = default)
+} qcii_times_t;
 
 typedef struct {
 	uint8_t kind;
@@ -35,6 +52,8 @@ void qcii_hz_text(uint16_t hz, char *buf, size_t n);	// "732", or empty when uns
 
 // Decoder. qcii_feed returns the lowest slot that matched on this call, or -1. Sample rate is 8 kHz.
 void qcii_set_slots(bool on, const qcii_slot_t *slots, uint8_t n);
+void qcii_set_times(const qcii_times_t *times);
+void qcii_get_times(qcii_times_t *out);
 void qcii_reset(void);
 int qcii_feed(const int16_t *pcm, unsigned n, uint32_t now_ms);
 bool qcii_active(void);
@@ -51,10 +70,14 @@ bool qcii_alert_get(qcii_alert_t *out, uint32_t now_ms);
 
 // The screen edits this copy. The radio task applies it and writes it back to settings.
 void qcii_program_load(uint8_t on, uint8_t audio, const qcii_slot_t *slots);
+void qcii_program_load_times(const qcii_times_t *times);
 void qcii_program_get(uint8_t *on, uint8_t *audio, qcii_slot_t *slots);
+void qcii_program_get_times(qcii_times_t *out);
 void qcii_program_set(uint8_t on, uint8_t audio, const qcii_slot_t *slots);
+void qcii_program_set_times(const qcii_times_t *times);
 bool qcii_program_dirty(void);
 uint8_t qcii_program_capture(uint8_t *on, uint8_t *audio, qcii_slot_t *slots);
+uint8_t qcii_program_capture_all(uint8_t *on, uint8_t *audio, qcii_slot_t *slots, qcii_times_t *times);
 void qcii_program_apply(void);
 void qcii_program_stored(uint8_t seq);
 

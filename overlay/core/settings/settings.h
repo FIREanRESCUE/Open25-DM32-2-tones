@@ -262,7 +262,10 @@ typedef struct {
 	uint8_t qcii_on;
 	uint8_t qcii_audio;		// also keeps qcii[] on a 2-byte boundary
 	qcii_slot_t qcii[QCII_SLOTS];
-	uint8_t qcii_pad[2];		// settings_t stays a multiple of 4
+	uint8_t qcii_a_ds;		// Tone A minimum duration in tenths of a second (0 = default)
+	uint8_t qcii_b_ds;		// Tone B minimum duration in tenths of a second (0 = default)
+	uint8_t qcii_long_ds;		// Long tone minimum duration in tenths of a second (0 = default)
+	uint8_t qcii_pad;		// 0 (settings_t stays a multiple of 4)
 } settings_t;
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size

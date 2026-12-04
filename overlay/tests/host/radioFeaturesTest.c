@@ -12,6 +12,7 @@
 #include "board.h"
 #undef board
 #include "radio/radio_sm.h"
+#include "radio/qcii.h"
 #include "radio/scan.h"
 #include "radio/beep.h"
 #include "radio/vibe.h"
@@ -95,8 +96,16 @@ static bool ambeVoiceTxToneBusy(void)
 	return s->busy != NULL && s->busy(s->ctx);
 }
 
+static bool qcii_tap_on;
+static int qcii_tap_starts, qcii_tap_stops;
+static int qcii_mode_conflict, qcii_tx_conflict;
+
 static void r_init(void) {}
-static void r_set_mode(radio_mode_t m) { (void)m; }
+static void r_set_mode(radio_mode_t m)
+{
+	if (m != RADIO_MODE_FM && qcii_tap_on)
+		qcii_mode_conflict++;
+}
 static bool r_rx(uint32_t hz, radio_bw_t bw, const subtone_t *t)
 {
 	(void)bw;
@@ -112,6 +121,8 @@ static bool r_tx(uint32_t hz, radio_bw_t bw, uint8_t p, const subtone_t *t)
 	(void)bw;
 	(void)p;
 	(void)t;
+	if (qcii_tap_on)
+		qcii_tx_conflict++;
 	hw.tx_calls++;
 	hw.tx_hz = hz;
 	return true;
@@ -4753,6 +4764,140 @@ static void test_host_audio(void)
 	run(500);
 }
 
+static int16_t qcii_feed_buf[24000];
+static unsigned qcii_feed_pos, qcii_feed_len;
+
+static bool qcii_fake_start(void)
+{
+	qcii_tap_on = true;
+	qcii_tap_starts++;
+	return true;
+}
+
+static void qcii_fake_stop(void)
+{
+	qcii_tap_on = false;
+	qcii_tap_stops++;
+}
+
+static uint16_t qcii_fake_read(int16_t *dst, uint16_t cap)
+{
+	unsigned avail = qcii_feed_len - qcii_feed_pos;
+	unsigned n = avail > cap ? cap : avail;
+	if (n > 0) {
+		memcpy(dst, &qcii_feed_buf[qcii_feed_pos], n * sizeof(int16_t));
+		qcii_feed_pos += n;
+	}
+	return (uint16_t)n;
+}
+
+static void qcii_gen_pair(double a_hz, double a_s, double b_hz, double b_s)
+{
+	unsigned na = (unsigned)(a_s * 8000.0 + 0.5);
+	unsigned nb = (unsigned)(b_s * 8000.0 + 0.5);
+	unsigned i;
+	double pa = 0.2, pb = 0.5;
+	if (na + nb > sizeof(qcii_feed_buf) / sizeof(qcii_feed_buf[0]))
+		nb = (unsigned)(sizeof(qcii_feed_buf) / sizeof(qcii_feed_buf[0])) - na;
+	for (i = 0; i < na; i++) {
+		qcii_feed_buf[i] = (int16_t)lrint(8000.0 * sin(pa));
+		pa += 2.0 * M_PI * a_hz / 8000.0;
+	}
+	for (i = 0; i < nb; i++) {
+		qcii_feed_buf[na + i] = (int16_t)lrint(8000.0 * sin(pb));
+		pb += 2.0 * M_PI * b_hz / 8000.0;
+	}
+	qcii_feed_pos = 0;
+	qcii_feed_len = na + nb;
+}
+
+static void test_qcii_radio_integration(void)
+{
+	qcii_slot_t slots[QCII_SLOTS];
+	qcii_times_t custom = { 5, 10, 40 }, got;
+	settings_t st;
+
+	start();
+	chans[2].selective = true;
+	qcii_tap_on = false;
+	qcii_tap_starts = qcii_tap_stops = 0;
+	qcii_mode_conflict = qcii_tx_conflict = 0;
+	qcii_feed_pos = qcii_feed_len = 0;
+	qcii_audio_bind(qcii_fake_start, qcii_fake_stop, qcii_fake_read);
+
+	memset(slots, 0, sizeof slots);
+	slots[0].kind = QCII_TWO;
+	slots[0].a_hz = 331;
+	slots[0].b_hz = 539;
+	qcii_program_set(1, QCII_AUDIO_CALL, slots);
+	qcii_program_set_times(&custom);
+
+	// Poll on FM ch1: QCII starts tap and persists tone times to settings
+	run(200);
+	CHECK(qcii_tap_on && qcii_tap_starts >= 1);
+	settings_read(&st);
+	CHECK(st.qcii_a_ds == 5 && st.qcii_b_ds == 10 && st.qcii_long_ds == 40);
+	qcii_get_times(&got);
+	CHECK(got.a_ds == 5 && got.b_ds == 10 && got.long_ds == 40);
+
+	// Switching FM -> DMR stops the QCII FM RX tap BEFORE set_mode(RADIO_MODE_DMR)
+	req(RREQ_ZONE_POS, 5);
+	CHECK(sm.view.ch.mode == RADIO_MODE_DMR && !qcii_tap_on && qcii_mode_conflict == 0);
+	run(100);
+	CHECK(!qcii_tap_on);
+
+	// Switching back to FM ch1 restarts the tap; keying FM TX stops it BEFORE tx()
+	req(RREQ_ZONE_POS, 0);
+	run(100);
+	CHECK(qcii_tap_on);
+	req(RREQ_PTT, 1);
+	CHECK(!qcii_tap_on && qcii_tx_conflict == 0);
+	req(RREQ_PTT, 0);
+	run(100);
+	CHECK(qcii_tap_on);
+
+	// Selective-call FM channel WITH RX CTCSS 100.0 (ch2, zone pos 1), beep_level == 0:
+	// carrier present WITHOUT CTCSS stays muted until a matching two-tone page arrives
+	req(RREQ_ZONE_POS, 1);
+	sm.set.beep_level = 0;
+	signal_on(0, 146940000, 0, no_tone);
+	run(200);
+	CHECK(!hw.audio && sm.view.state == RS_IDLE);
+
+	// Deliver matching 330.5 Hz (0.6 s) + 539.0 Hz (1.2 s) page (uses custom 0.5 / 1.0 s times)
+	int beep_starts_before = aud.starts;
+	qcii_gen_pair(330.5, 0.6, 539.0, 1.2);
+	run(200);
+	CHECK(qcii_hold_open(now));
+	CHECK(aud.starts > beep_starts_before);	// BEEP_PAGE plays even with beep_level == 0
+	CHECK(sm.view.state == RS_RX && hw.audio);	// PL and Selective Call bypassed during hold
+
+	// Carrier drops during the 45 s hold: speaker mutes immediately (no open-squelch static)
+	hw.sig[0].hz = 0;
+	run(500);
+	CHECK(sm.view.state == RS_IDLE && !hw.audio);
+
+	// Dispatcher keys again without CTCSS within 45 s: speaker reopens cleanly
+	signal_on(0, 146940000, 0, no_tone);
+	run(200);
+	CHECK(sm.view.state == RS_RX && hw.audio);
+
+	// Carrier drops and returns after the 45 s hold expires: PL and Selective Call are enforced again
+	hw.sig[0].hz = 0;
+	run(46000);
+	CHECK(!qcii_hold_open(now) && !hw.audio);
+	signal_on(0, 146940000, 0, no_tone);
+	run(200);
+	CHECK(sm.view.state == RS_IDLE && !hw.audio);
+
+	// Restore clean defaults for any subsequent state
+	qcii_program_set(0, QCII_AUDIO_ALWAYS, NULL);
+	custom = (qcii_times_t){ QCII_A_DS_DEF, QCII_B_DS_DEF, QCII_LONG_DS_DEF };
+	qcii_program_set_times(&custom);
+	run(100);
+	qcii_audio_bind(NULL, NULL, NULL);
+}
+
 int main(void)
 {
 	test_scan_engine();
@@ -4811,6 +4956,7 @@ int main(void)
 	test_dmr_short_press_wake();
 	test_vibrate();
 	test_host_audio();
+	test_qcii_radio_integration();
 	printf("# radioFeaturesTest: %d checks, %s\n", checks, failures ? "FAILED" : "PASSED");
 	return failures != 0;
 }

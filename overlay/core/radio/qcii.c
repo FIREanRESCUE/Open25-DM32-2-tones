@@ -7,23 +7,24 @@
 
 #define QCII_FS			8000
 #define QCII_N			1024
-#define QCII_A_BLOCKS		6	/* 768 ms of the 1.0 s first tone */
+#define QCII_A_BLOCKS		6	/* default 0.8 s (768 ms) of the 1.0 s first tone */
 #define QCII_GAP_BLOCKS		2	/* at most 256 ms between the tones; Quick Call II has none */
-#define QCII_B_BLOCKS		12	/* 1536 ms of the 3.0 s second tone, so the alert is during it */
-#define QCII_LONG_BLOCKS	48	/* 6144 ms of the 8.0 s long tone */
+#define QCII_B_BLOCKS		12	/* default 1.5 s (1536 ms) of the 3.0 s second tone */
+#define QCII_LONG_BLOCKS	47	/* default 6.0 s (6016 ms) of the 8.0 s long tone */
 #define QCII_REARM_BLOCKS	8	/* about 1 s of something else, then another page can match */
 #define QCII_HOLD_MS		45000u
 #define QCII_ALERT_MS		20000u
-/* A tone within 1% of a code stays above 0.70 (power*2 / (energy*N)). A neighbor 8 Hz
- * away stays under 0.25 and two tones at once near 0.5, so 0.70 keeps the tone. When two armed
- * tones are both close, the louder one has to lead by about a tenth or the block is neither. */
-#define QCII_RATIO_NUM		70
+/* A tone within 1% of a code stays well above 0.60 (power*2 / (energy*N)) even with CTCSS bleed and
+ * FM discriminator noise. A neighbor 8 Hz away stays under 0.25 and two equal tones at once near 0.50,
+ * so 0.60 keeps real pages while still rejecting simultaneous tones and noise. When two armed tones are
+ * both close, the louder one has to lead by about a tenth or the block is neither. */
+#define QCII_RATIO_NUM		60
 #define QCII_RATIO_DEN		100
 #define QCII_LEAD_NUM		11
 #define QCII_LEAD_DEN		10
 #define QCII_ENERGY_FLOOR	(1600 * QCII_N)	/* RMS about 40 after the sample shift, else silence */
 /* Resonators for one typed frequency, from 0.99*f to 1.01*f. A 1024-point resonator stays above
- * the 0.70 ratio for about 2.5 Hz either side, so the runs stay under about 3 Hz apart. */
+ * the threshold for about 2.5 Hz either side, so the runs stay under about 3 Hz apart. */
 #define QCII_DET_MAX		(QCII_SLOTS * 2)
 #define QCII_BINS_MAX		28
 
@@ -44,6 +45,10 @@ static slot_rt_t rt[QCII_SLOTS];
 static uint8_t monitor_on;
 static uint8_t audio_mode;
 static uint32_t tick_ms;
+static uint8_t a_blocks = QCII_A_BLOCKS;
+static uint8_t b_blocks = QCII_B_BLOCKS;
+static uint8_t long_blocks = QCII_LONG_BLOCKS;
+static qcii_times_t run_times = { QCII_A_DS_DEF, QCII_B_DS_DEF, QCII_LONG_DS_DEF };
 static uint8_t det_n;
 static det_t det[QCII_DET_MAX];
 static int16_t coeff_tab[QCII_DET_MAX * QCII_BINS_MAX];
@@ -57,6 +62,7 @@ static volatile uint16_t alert_a, alert_b;
 static volatile uint32_t alert_ms;
 
 static qcii_slot_t edit_slots[QCII_SLOTS];
+static qcii_times_t edit_times = { QCII_A_DS_DEF, QCII_B_DS_DEF, QCII_LONG_DS_DEF };
 static uint8_t edit_on;
 static uint8_t edit_audio;
 static volatile uint8_t edit_seq;
@@ -224,9 +230,64 @@ static void configure(bool on, const qcii_slot_t *slots, uint8_t n)
 	acc_n = 0;
 }
 
+static uint8_t clamp_ds(uint8_t v, uint8_t lo, uint8_t hi, uint8_t def)
+{
+	if (v == 0)
+		return def;
+	if (v < lo)
+		return lo;
+	if (v > hi)
+		return hi;
+	return v;
+}
+
+static qcii_times_t norm_times(const qcii_times_t *t)
+{
+	qcii_times_t r;
+	if (t == NULL) {
+		r.a_ds = QCII_A_DS_DEF;
+		r.b_ds = QCII_B_DS_DEF;
+		r.long_ds = QCII_LONG_DS_DEF;
+		return r;
+	}
+	r.a_ds = clamp_ds(t->a_ds, QCII_A_DS_MIN, QCII_A_DS_MAX, QCII_A_DS_DEF);
+	r.b_ds = clamp_ds(t->b_ds, QCII_B_DS_MIN, QCII_B_DS_MAX, QCII_B_DS_DEF);
+	r.long_ds = clamp_ds(t->long_ds, QCII_LONG_DS_MIN, QCII_LONG_DS_MAX, QCII_LONG_DS_DEF);
+	return r;
+}
+
+static uint8_t ds_to_blocks(uint8_t ds)
+{
+	uint32_t b = ((uint32_t)ds * 100u + 64u) / 128u;
+	if (b < 2u)
+		b = 2u;
+	if (b > 250u)
+		b = 250u;
+	return (uint8_t)b;
+}
+
+static void apply_times(const qcii_times_t *times)
+{
+	run_times = norm_times(times);
+	a_blocks = ds_to_blocks(run_times.a_ds);
+	b_blocks = ds_to_blocks(run_times.b_ds);
+	long_blocks = ds_to_blocks(run_times.long_ds);
+}
+
 void qcii_set_slots(bool on, const qcii_slot_t *slots, uint8_t n)
 {
 	configure(on, slots, n);
+}
+
+void qcii_set_times(const qcii_times_t *times)
+{
+	apply_times(times);
+}
+
+void qcii_get_times(qcii_times_t *out)
+{
+	if (out != NULL)
+		*out = run_times;
 }
 
 bool qcii_active(void)
@@ -357,9 +418,14 @@ static int slot_step(slot_rt_t *s, int heard)
 		if (is_a) {
 			if (s->run < 255)
 				s->run++;
+			s->miss = 0;
 			return 0;
 		}
-		if (s->run < QCII_A_BLOCKS) {
+		if (s->run < a_blocks) {
+			if (heard < 0 && s->miss == 0) {
+				s->miss = 1;
+				return 0;
+			}
 			s->state = ST_IDLE;
 			return 0;
 		}
@@ -380,10 +446,13 @@ static int slot_step(slot_rt_t *s, int heard)
 		if (is_b) {
 			s->state = ST_B;
 			s->run = 1;
+			s->miss = 0;
 			return 0;
 		}
-		if (is_a)
+		if (is_a) {
+			s->miss = 0;
 			return 0;
+		}
 		if (heard < 0) {
 			if (++s->miss > QCII_GAP_BLOCKS)
 				s->state = ST_IDLE;
@@ -393,10 +462,15 @@ static int slot_step(slot_rt_t *s, int heard)
 		return 0;
 	case ST_B:
 		if (!is_b) {
+			if (heard < 0 && s->miss == 0) {
+				s->miss = 1;
+				return 0;
+			}
 			s->state = ST_IDLE;
 			return 0;
 		}
-		if (++s->run >= QCII_B_BLOCKS) {
+		s->miss = 0;
+		if (++s->run >= b_blocks) {
 			s->state = ST_HOLD;
 			s->miss = 0;
 			return 1;
@@ -404,10 +478,15 @@ static int slot_step(slot_rt_t *s, int heard)
 		return 0;
 	case ST_LONG:
 		if (!is_a) {
+			if (heard < 0 && s->miss == 0) {
+				s->miss = 1;
+				return 0;
+			}
 			s->state = ST_IDLE;
 			return 0;
 		}
-		if (++s->run >= QCII_LONG_BLOCKS) {
+		s->miss = 0;
+		if (++s->run >= long_blocks) {
 			s->state = ST_HOLD;
 			s->miss = 0;
 			return 1;
@@ -496,7 +575,7 @@ static uint8_t audio_norm(uint8_t audio)
 	return audio == QCII_AUDIO_CALL ? QCII_AUDIO_CALL : QCII_AUDIO_ALWAYS;
 }
 
-static uint8_t copy_edit(uint8_t *on, uint8_t *audio, qcii_slot_t *slots)
+static uint8_t copy_edit(uint8_t *on, uint8_t *audio, qcii_slot_t *slots, qcii_times_t *times)
 {
 	uint8_t s1, s2 = 0;
 	do {
@@ -509,6 +588,8 @@ static uint8_t copy_edit(uint8_t *on, uint8_t *audio, qcii_slot_t *slots)
 			*audio = edit_audio;
 		if (slots != NULL)
 			memcpy(slots, edit_slots, sizeof edit_slots);
+		if (times != NULL)
+			*times = edit_times;
 		s2 = edit_seq;
 	} while (s1 != s2);
 	return s1;
@@ -534,9 +615,22 @@ void qcii_program_load(uint8_t on, uint8_t audio, const qcii_slot_t *slots)
 	configure(edit_on != 0, edit_slots, QCII_SLOTS);
 }
 
+void qcii_program_load_times(const qcii_times_t *times)
+{
+	if (edit_seq != 0)
+		return;
+	edit_times = norm_times(times);
+	apply_times(&edit_times);
+}
+
 void qcii_program_get(uint8_t *on, uint8_t *audio, qcii_slot_t *slots)
 {
-	(void)copy_edit(on, audio, slots);
+	(void)copy_edit(on, audio, slots, NULL);
+}
+
+void qcii_program_get_times(qcii_times_t *out)
+{
+	(void)copy_edit(NULL, NULL, NULL, out);
 }
 
 void qcii_program_set(uint8_t on, uint8_t audio, const qcii_slot_t *slots)
@@ -558,6 +652,16 @@ void qcii_program_set(uint8_t on, uint8_t audio, const qcii_slot_t *slots)
 	edit_seq++;
 }
 
+void qcii_program_set_times(const qcii_times_t *times)
+{
+	qcii_times_t t = norm_times(times);
+	edit_seq++;
+	edit_times = t;
+	edit_dirty = 1;
+	edit_pending = 1;
+	edit_seq++;
+}
+
 bool qcii_program_dirty(void)
 {
 	return edit_dirty != 0;
@@ -565,18 +669,25 @@ bool qcii_program_dirty(void)
 
 uint8_t qcii_program_capture(uint8_t *on, uint8_t *audio, qcii_slot_t *slots)
 {
-	return copy_edit(on, audio, slots);
+	return copy_edit(on, audio, slots, NULL);
+}
+
+uint8_t qcii_program_capture_all(uint8_t *on, uint8_t *audio, qcii_slot_t *slots, qcii_times_t *times)
+{
+	return copy_edit(on, audio, slots, times);
 }
 
 void qcii_program_apply(void)
 {
 	uint8_t on, audio, seq;
 	qcii_slot_t slots[QCII_SLOTS];
+	qcii_times_t times;
 
 	if (!edit_pending)
 		return;
-	seq = copy_edit(&on, &audio, slots);
+	seq = copy_edit(&on, &audio, slots, &times);
 	audio_mode = audio_norm(audio);
+	apply_times(&times);
 	configure(on != 0, slots, QCII_SLOTS);
 	if (edit_seq == seq)
 		edit_pending = 0;

@@ -657,6 +657,8 @@ static bool channel_read(uint16_t number, channel_t *ch)
 #if CONFIG_QCII
 static bool page_want(const radio_sm_t *sm);
 static bool page_gates_audio(const radio_sm_t *sm);
+static void page_init(const settings_t *st);
+static void page_stop(void);
 #endif
 
 // Speaker and LEDs follow the state; only changes go to the board
@@ -668,13 +670,11 @@ static void outputs(radio_sm_t *sm)
 {
 	bool tx = sm->view.state == RS_TX;
 	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch);
-	bool page_hold = false;
 	bool page_gate = false;
 #if CONFIG_QCII
-	page_hold = qcii_hold_open(sm->led_now);
 	page_gate = page_gates_audio(sm);
 #endif
-	bool open = !tx && fm && (sm->view.monitor || page_hold ||
+	bool open = !tx && fm && (sm->view.monitor ||
 		(sm->view.state == RS_TX_DENIED && sm->deny_rx) ||
 		(sm->view.state == RS_RX && !page_gate));
 	bool green = open;
@@ -860,6 +860,11 @@ static void tune(radio_sm_t *sm, uint32_t now_ms)
 	}
 #endif
 	radio_mode_t board_mode = air ? RADIO_MODE_DMR : mode;
+#if CONFIG_QCII
+	if (board_mode != RADIO_MODE_FM || sm->view.am) {
+		page_stop();		// release the FM RX audio tap before switching to DMR / P25 / NXDN or AM
+	}
+#endif
 	if (board_mode != sm->board_mode) {
 		sm->board_mode = board_mode;
 		board.radio->set_mode(board_mode);
@@ -1254,6 +1259,9 @@ static bool key_tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *t
 		tx_limit_refused(hz);
 		return false;
 	}
+#if CONFIG_QCII
+	page_stop();
+#endif
 	return board.radio->tx(hz, bw, power, tone);
 }
 
@@ -7186,6 +7194,9 @@ static void hotspot_enter(radio_sm_t *sm, uint32_t rx_hz, uint32_t now_ms)
 	if (sm->board_mode == RADIO_MODE_DMR) {
 		dmr_end(sm);	// the modem is free for the hotspot
 	}
+#if CONFIG_QCII
+	page_stop();
+#endif
 	if (sm->board_mode != RADIO_MODE_DMR) {
 		sm->board_mode = RADIO_MODE_DMR;
 		board.radio->set_mode(RADIO_MODE_DMR);
@@ -7280,6 +7291,9 @@ static void bench_enter(radio_sm_t *sm, uint32_t now_ms)
 	if (sm->board_mode == RADIO_MODE_DMR) {
 		dmr_end(sm);	// the call stack and P25 let go of the modem
 	}
+#if CONFIG_QCII
+	page_stop();
+#endif
 	if (sm->board_mode != RADIO_MODE_DMR) {
 		sm->board_mode = RADIO_MODE_DMR;
 		board.radio->set_mode(RADIO_MODE_DMR);
@@ -8040,6 +8054,9 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms)
 	sm->base_squelch = RADIO_SQUELCH_DEFAULT;
 	sm->view.squelch = RADIO_SQUELCH_DEFAULT;
 	settings_to_radio(&st, &sm->set);	// as saved (docs/spec/settings-store.md 3)
+#if CONFIG_QCII
+	page_init(&st);
+#endif
 #if CONFIG_DMR
 	sm->dmr_killed = (st.t3_kill & SETTINGS_T3_KILLED) != 0;	// a kill holds in a build without trunking too
 	sm->view.dmr.killed = sm->dmr_killed;
@@ -9008,6 +9025,25 @@ static void battery_poll(radio_sm_t *sm, uint32_t now_ms)
 static bool page_audio;
 static uint32_t page_hz;
 
+static void page_init(const settings_t *st)
+{
+	qcii_times_t times = { st->qcii_a_ds, st->qcii_b_ds, st->qcii_long_ds };
+	page_audio = false;
+	page_hz = 0;
+	qcii_program_load_times(&times);
+	qcii_program_load(st->qcii_on, st->qcii_audio, st->qcii);
+}
+
+static void page_stop(void)
+{
+	qcii_reset();
+	page_hz = 0;
+	if (page_audio) {
+		qcii_audio_stop();
+		page_audio = false;
+	}
+}
+
 static bool page_gates_audio(const radio_sm_t *sm)
 {
 	return page_want(sm) && sm->view.ch.selective && !qcii_hold_open(sm->led_now);
@@ -9017,7 +9053,8 @@ static bool page_want(const radio_sm_t *sm)
 {
 	if (!qcii_active())
 		return false;
-	if (sm->view.ch.mode != RADIO_MODE_FM || sm->hotspot || parked(&sm->view.ch))
+	if (sm->view.ch.mode != RADIO_MODE_FM || sm->view.am || sm->view.bcast || sm->hotspot ||
+	    BENCH_HELD(sm) || parked(&sm->view.ch))
 		return false;
 	if (sm->view.state == RS_TX)
 		return false;
@@ -9029,24 +9066,38 @@ static bool page_want(const radio_sm_t *sm)
 	return true;
 }
 
+static void page_alert(radio_sm_t *sm)
+{
+#if CONFIG_BEEP
+	uint8_t level = beep_level_now(sm);
+	if (sm->set.beep_level == 0) {
+		level = 50;
+		if (board.radio != NULL && board.radio->volume != NULL && !board.radio->volume_pcm) {
+			level = radio_beep_level(level, sm->volume_sent);
+		}
+	}
+	beep_play(BEEP_PAGE, level, beep_shared_now());
+#else
+	(void)sm;
+#endif
+}
+
 static void page_sync(uint32_t now_ms)
 {
-	static uint8_t loaded;
-	if (!loaded) {
-		settings_read(&st_copy);
-		qcii_program_load(st_copy.qcii_on, st_copy.qcii_audio, st_copy.qcii);
-		loaded = 1;
-	}
 	qcii_program_apply();
 	if (qcii_program_dirty()) {
 		uint8_t on, audio, seq;
 		qcii_slot_t slots[QCII_SLOTS];
+		qcii_times_t times;
 		settings_t *w;
-		seq = qcii_program_capture(&on, &audio, slots);
+		seq = qcii_program_capture_all(&on, &audio, slots, &times);
 		w = settings_begin();
 		w->qcii_on = on;
 		w->qcii_audio = audio;
 		memcpy(w->qcii, slots, sizeof w->qcii);
+		w->qcii_a_ds = times.a_ds;
+		w->qcii_b_ds = times.b_ds;
+		w->qcii_long_ds = times.long_ds;
 		settings_end(now_ms);
 		qcii_program_stored(seq);
 	}
@@ -9084,7 +9135,7 @@ static void page_service(radio_sm_t *sm, uint32_t now_ms)
 		if (n == 0)
 			break;
 		if (qcii_feed(buf, n, now_ms) >= 0)
-			beep(sm, BEEP_PAGE);
+			page_alert(sm);
 	}
 }
 #endif
@@ -9493,7 +9544,13 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 	uint8_t sq = sm->view.squelch;
 	uint8_t open_below = radio_sm_squelch_open_below(sq);
 	bool listening = bcast_listening(sm);
-	bool opens = (listening || (sm->view.tone_ok && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&
+	bool tone_pass = sm->view.tone_ok;
+#if CONFIG_QCII
+	if (sm->view.ch.mode == RADIO_MODE_FM && qcii_hold_open(now_ms)) {
+		tone_pass = true;	// post-page hold bypasses PL/DCS; carrier squelch still gates audio
+	}
+#endif
+	bool opens = (listening || (tone_pass && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&
 		     !parked(&sm->view.ch);
 #if CONFIG_SCAN
 	// The first readings after a retune belong to the channel just left. Opening on them plays that audio
@@ -9501,7 +9558,7 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 	if (opens && scan_on(&sm->scan) && (uint32_t)(now_ms - sm->scan.tuned_ms) < SCAN_SETTLE_MS)
 		opens = false;
 #endif
-	bool holds = listening || (sm->view.tone_ok && (sq == 0 || st.noise < open_below + RADIO_SQL_HYST_DB));
+	bool holds = listening || (tone_pass && (sq == 0 || st.noise < open_below + RADIO_SQL_HYST_DB));
 
 	if (sm->view.state == RS_IDLE) {
 		if (opens) {
