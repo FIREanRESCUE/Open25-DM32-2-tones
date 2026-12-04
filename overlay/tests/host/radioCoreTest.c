@@ -1270,7 +1270,8 @@ static void test_vfo(void)
 	req(RREQ_ZONE_POS, 1);			// picking a channel leaves it
 	CHECK(!sm.view.vfo && sm.view.channel_number == 2);
 
-	// Split (RREQ_VFO_TX): the VFO only; TX where it may transmit; a new RX keeps the offset where TX still can
+	// Split (RREQ_VFO_TX): the VFO only; TX where it may transmit. A TX the user set stays where it is when RX moves;
+	// a simplex VFO's TX follows RX
 	req(RREQ_VFO_TX, 445000000);		// on a channel: refused
 	CHECK(sm.view.ch.tx_hz != 445000000);
 	req(RREQ_VFO_SET, 440000000);
@@ -1285,18 +1286,21 @@ static void test_vfo(void)
 	req(RREQ_PTT, 0);
 	req(RREQ_VFO_TX, 120000000);		// a receive-only band: refused
 	CHECK(sm.view.ch.tx_hz == 445000000);
-	req(RREQ_VFO_STEP, 1);			// the offset moves with RX
-	CHECK(sm.view.ch.tx_hz - sm.view.ch.rx_hz == 5000000);
-	req(RREQ_VFO_SET, 446000000);
-	CHECK(sm.view.ch.tx_hz == 451000000);
-	req(RREQ_VFO_SET, 146520000);		// another band: simplex, though 151.52 could transmit
-	CHECK(sm.view.ch.rx_hz == 146520000 && sm.view.ch.tx_hz == 146520000);
-	req(RREQ_VFO_TX, 147120000);		// back to UHF with a VHF split: simplex too
-	req(RREQ_VFO_SET, 446000000);
+	req(RREQ_VFO_STEP, 1);			// RX moves, the TX the user set stays
+	CHECK(sm.view.ch.rx_hz != 440000000 && sm.view.ch.tx_hz == 445000000);
+	req(RREQ_VFO_SET, 440000000);
+	CHECK(sm.view.ch.rx_hz == 440000000 && sm.view.ch.tx_hz == 445000000);
+	req(RREQ_VFO_SET, 146520000);		// another band: TX still 445
+	CHECK(sm.view.ch.rx_hz == 146520000 && sm.view.ch.tx_hz == 445000000);
+	req(RREQ_VFO_TX, 147120000);		// TX set in the 2 m band
+	CHECK(sm.view.ch.rx_hz == 146520000 && sm.view.ch.tx_hz == 147120000);
+	req(RREQ_VFO_TX, 0);			// 0: simplex, TX on RX
+	CHECK(sm.view.ch.tx_hz == 146520000);
+	req(RREQ_VFO_SET, 446000000);		// simplex: TX follows RX
 	CHECK(sm.view.ch.tx_hz == 446000000);
 	req(RREQ_VFO_TX, 451000000);
-	req(RREQ_VFO_SET, 478000000);		// TX would leave the band: simplex
-	CHECK(sm.view.ch.tx_hz == 478000000);
+	req(RREQ_VFO_SET, 478000000);		// the TX the user set stays
+	CHECK(sm.view.ch.rx_hz == 478000000 && sm.view.ch.tx_hz == 451000000);
 	req(RREQ_VFO_TX, 473000000);
 	req(RREQ_VFO_TX, 0);			// 0: simplex again
 	CHECK(sm.view.ch.tx_hz == 478000000);

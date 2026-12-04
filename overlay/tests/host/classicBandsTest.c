@@ -80,7 +80,6 @@ int main(void)
 		for(unsigned r=0;r<4;r++)for(unsigned edge=0;edge<2;edge++){
 			uint32_t hz=ranges[r][edge];
 			assert(board_in_band(hz,false)&&!board_in_band(hz,true)&&board_tx_band(hz)<0);
-			assert(!board_offset_carries(446050000,hz,451050000));
 			for(unsigned logical=RADIO_MODE_FM;logical<=RADIO_MODE_NXDN;logical++){
 				// P25/NXDN use the same board digital mode, per hal_radio.h.
 				mode=logical==RADIO_MODE_FM?RADIO_MODE_FM:RADIO_MODE_DMR;

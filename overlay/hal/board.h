@@ -268,12 +268,6 @@ static inline const char *board_power_name(uint8_t level, uint32_t tx_hz)
 	return board.power_names != NULL ? board.power_names[level] : "?";
 }
 
-static inline bool board_offset_carries(uint32_t old_rx, uint32_t new_rx, uint32_t new_tx)
-{
-	int band = board_tx_band(new_rx);
-	return band >= 0 && board_tx_band(old_rx) == band && board_tx_band(new_tx) == band;
-}
-
 // The voltage the radio measures: its battery, its DC input (no battery, hal_power_t.supply_mv set), or neither
 typedef enum { BOARD_VOLTS_NONE, BOARD_VOLTS_BATTERY, BOARD_VOLTS_SUPPLY } board_volts_t;
 

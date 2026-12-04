@@ -3,16 +3,23 @@
 
 # Ready-to-flash firmware
 
-`open25-classic-two-tone-2026-12-03-BFUV32.bin` is the latest firmware file for
+`open25-classic-two-tone-2026-12-04-BFUV32.bin` is the latest firmware file for
 the stock Baofeng DM-32UV DMR CPS, version 1.45
 ([Baofeng_DM-32UV_CPS_v1.45.zip](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip)).
 The firmware updater is under **Tools** in that program. Select this file there.
 
-SHA-256: `fdd92f6549dc8fcfd9f4d749fb9e3b0c18995bfbb4191faf7482dfd7b1d0c302`
+SHA-256: `035d554f202388a55cbc7aa12ce8588eadba7c91ccd21e47c993f46fa4f84103`
 
 Size: 997,124 bytes
 
-Changes since `open25-classic-two-tone-2026-11-30-BFUV32.bin`:
+Changes since `open25-classic-two-tone-2026-12-03-BFUV32.bin`:
+
+- Transmit on the TX frequency the user sets. A split VFO no longer carries a
+  repeater offset when RX moves; only a simplex VFO (TX equal to RX) follows RX.
+- The VFO TX quick tile steps the TX by the VFO step (Up/Down) and shows Split
+  or Off. Home shows the absolute TX frequency.
+
+Changes in `open25-classic-two-tone-2026-12-03-BFUV32.bin` (still included):
 
 - Release the HR_C7000 FM audio tap before leaving FM (fixing DMR / P25 / NXDN
   RX/TX and FM PTT when Fire page is enabled).
