@@ -1796,9 +1796,10 @@ static void draw_chips_dmr(const radio_view_t *v, const ui_state_t *s)
 		x = gfx_text(f, x, L->chips_y, GLYPH_DOT, ui_col.warn);
 	x = gfx_text(f, x, L->chips_y, ui_power_name(v->power, v->ch.tx_hz), pw_temp ? ui_col.warn : ui_col.fg) + f->w;
 	if (L->zone_y < 0 && v->vfo && !v->ch.rx_only && v->ch.tx_hz != v->ch.rx_hz) {
-		// A split VFO with no top row for its TX frequency: the offset here ("+600k")
+		// A split VFO with no top row for its TX frequency: the TX frequency here
 		sb_init(&b, buf, sizeof buf);
-		sb_split(&b, v->ch.rx_hz, v->ch.tx_hz);
+		sb_str(&b, "TX ");
+		sb_freq(&b, v->ch.tx_hz);
 		if (x + gfx_text_width(f, buf) <= gfx_width())
 			x = gfx_text(f, x, L->chips_y, buf, ui_col.warn) + f->w;
 	}
@@ -3677,7 +3678,8 @@ bool ui_quick_tile(int tile, const radio_view_t *v, const ui_state_t *s, char *l
 		if (editing && s->entry_len > 0) {
 			sb_str(&b, "TX");	// the typed frequency is too wide for a tile: the hint row has it whole
 		} else {
-			sb_split(&b, v->ch.rx_hz, v->ch.tx_hz);
+			// The TX frequency itself is too wide for a tile; Home shows it whole
+			sb_str(&b, v->ch.tx_hz != v->ch.rx_hz ? TR(VALUE_SPLIT, "Split") : TR(VALUE_OFF, "Off"));
 		}
 		return v->vfo && (CONFIG_VFO_FM || CONFIG_VFO_DMR);
 	case QT_MONITOR:
@@ -3754,9 +3756,9 @@ static const char *quick_split_hint(const radio_view_t *v, const ui_state_t *s, 
 	if (!s->quick_edit || ui_quick_kind(s->quick_focus, v) != QT_SPLIT)
 		return NULL;
 	if (s->entry_len == 0)
-		return TR(QUICK_HINT_SPLIT, TEXT_ALT_OPEN "Up/Dn: +/- offset  Type: TX freq"
-			TEXT_ALT_NEXT "Up/Dn +/- offset  0-9 TX freq"
-			TEXT_ALT_NEXT "Up/Dn offset  0-9 TX freq" TEXT_ALT_NEXT "Up/Dn +/-  0-9 TX freq" TEXT_ALT_CLOSE);
+		return TR(QUICK_HINT_SPLIT, TEXT_ALT_OPEN "Up/Dn: TX step  Type: TX freq"
+			TEXT_ALT_NEXT "Up/Dn step  0-9 TX freq"
+			TEXT_ALT_NEXT "Up/Dn step  0-9 TX" TEXT_ALT_NEXT "Up/Dn  0-9 TX" TEXT_ALT_CLOSE);
 	sbuf_t b;
 	sb_init(&b, buf, len);
 	sb_str(&b, "TX ");

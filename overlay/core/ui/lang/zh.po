@@ -3494,7 +3494,7 @@ msgctxt "PAGE_WORD_SLOT"
 msgid "Slot"
 msgstr ""
 
-#: core/ui/ui_menus.c
+#: core/ui/ui_menus.c core/ui/ui_screens.c
 msgctxt "PAGE_VALUE_LONG"
 msgid "Long"
 msgstr ""
@@ -4550,6 +4550,11 @@ msgid "ROAM"
 msgstr "漫游"
 
 #: core/ui/ui_screens.c
+msgctxt "TOP_CHIP_SELECTIVE"
+msgid "SEL"
+msgstr ""
+
+#: core/ui/ui_screens.c
 msgctxt "HOME_STATE_P25T_HUNT"
 msgid "Finding system"
 msgstr "搜索中"
@@ -5055,6 +5060,11 @@ msgid "MON: digital monitor"
 msgstr "MON：数字监听"
 
 #: core/ui/ui_screens.c
+msgctxt "ACTIVITY_PAGE"
+msgid "Page "
+msgstr ""
+
+#: core/ui/ui_screens.c
 msgctxt "ACTIVITY_STATE_SQUELCH_OPEN"
 msgid "Squelch open"
 msgstr "静噪打开"
@@ -5365,14 +5375,19 @@ msgid "Copy"
 msgstr "复制"
 
 #: core/ui/ui_screens.c
+msgctxt "VALUE_SPLIT"
+msgid "Split"
+msgstr "异频"
+
+#: core/ui/ui_screens.c
 msgctxt "QUICK_VALUE_ALL"
 msgid "All"
 msgstr "全部"
 
 #: core/ui/ui_screens.c
 msgctxt "QUICK_HINT_SPLIT"
-msgid "{Up/Dn: +/- offset  Type: TX freq|Up/Dn +/- offset  0-9 TX freq|Up/Dn offset  0-9 TX freq|Up/Dn +/-  0-9 TX freq}"
-msgstr "{上下: +/- 偏移  输入: 发射频率|上下 +/- 偏移  0-9 发射频率|上下 偏移  0-9 发射频率|上下 +/-  0-9 发射频率}"
+msgid "{Up/Dn: TX step  Type: TX freq|Up/Dn step  0-9 TX freq|Up/Dn step  0-9 TX|Up/Dn  0-9 TX}"
+msgstr "{上下: 发射步进  输入: 发射频率|上下 步进  0-9 发射频率|上下 步进  0-9 发射|上下  0-9 发射}"
 
 #: core/ui/ui_screens.c
 msgctxt "QUICK_HINT_OK_SETS"
