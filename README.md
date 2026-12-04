@@ -49,8 +49,8 @@ this repository, with the radio turned on normally.
 
 **What you need**
 
-- [`firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin).
-  SHA-256 `fdd92f6549dc8fcfd9f4d749fb9e3b0c18995bfbb4191faf7482dfd7b1d0c302`
+- [`firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin).
+  SHA-256 `035d554f202388a55cbc7aa12ce8588eadba7c91ccd21e47c993f46fa4f84103`
   (997,124 bytes). It includes the DMR voice codec from Baofeng's published
   DM-32UV stock firmware.
 - [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
@@ -59,7 +59,7 @@ this repository, with the radio turned on normally.
 **Steps**
 
 1. Install and open Baofeng DM-32UV CPS v1.45. Choose **Tools**, then the
-   firmware updater, and select `open25-classic-two-tone-2026-12-03-BFUV32.bin`.
+   firmware updater, and select `open25-classic-two-tone-2026-12-04-BFUV32.bin`.
 2. Turn the radio **off**. Hold **PTT** and the **side key below PTT** (SK1), then
    turn the radio **on** while holding both. A steady green light means update
    mode. Connect the programming cable.
@@ -183,7 +183,7 @@ released r14, use the `classic-0.1.0-rc1-r14` tag.
 
 For **this repository**, follow [Install this firmware](#install-this-firmware)
 above. The file to write is
-[`firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin),
+[`firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin),
 using the firmware updater under **Tools** in
 [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
 Then program

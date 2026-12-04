@@ -28,7 +28,7 @@ docker run --rm -v "$PWD:/src" -w /src \
 
 The application is `build/upstream/build/classic-test/rfoundry_dm32.bin`, with its
 ZIP beside it. The file users write to a radio is the separate updater image
-[`firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin),
+[`firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin),
 loaded with the firmware updater under **Tools** in
 [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
 Flasher v3 does not install that file. The build stops on any compiler warning. That image carries GCC
