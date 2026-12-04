@@ -2200,6 +2200,11 @@ msgid "Battery saver"
 msgstr "省电"
 
 #: core/ui/ui_menus.c
+msgctxt "CHAN_LABEL_PAGE"
+msgid "Page"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "CHAN_ROW_TUNE_TO"
 msgid "Tune to this ch"
 msgstr "调到本信道"
@@ -2238,6 +2243,16 @@ msgstr "已跳过"
 msgctxt "CHAN_VALUE_SCANNED"
 msgid "Scanned"
 msgstr "已扫描"
+
+#: core/ui/ui_menus.c
+msgctxt "CHAN_VALUE_SELECTIVE"
+msgid "Selective"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "CHAN_VALUE_MONITOR"
+msgid "Monitor"
+msgstr ""
 
 #: core/ui/ui_menus.c core/ui/ui_svc_storage.c
 msgctxt "TOAST_NAME_FIRST"
@@ -3437,7 +3452,7 @@ msgstr "收到的区域/信道"
 #: core/ui/ui_menus.c
 msgctxt "TOOLS_ROW_FIRE_PAGE"
 msgid "Fire page"
-msgstr "报警"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "WORD_DUAL_WATCH"
@@ -3455,6 +3470,21 @@ msgid "Serial"
 msgstr "串口"
 
 #: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TONE_A"
+msgid "Tone A"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TONE_B"
+msgid "Tone B"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TONE_LONG"
+msgid "Long tone"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "KEYFN_VALUE_MONITOR"
 msgid "Monitor"
 msgstr "监听"
@@ -3462,57 +3492,67 @@ msgstr "监听"
 #: core/ui/ui_menus.c
 msgctxt "PAGE_WORD_SLOT"
 msgid "Slot"
-msgstr "位"
+msgstr ""
 
-#: core/ui/ui_menus.c core/ui/ui_screens.c
+#: core/ui/ui_menus.c
 msgctxt "PAGE_VALUE_LONG"
 msgid "Long"
-msgstr "长音"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TIMES"
+msgid "Tone times"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_ROW_TYPE"
 msgid "Type"
-msgstr "类型"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_VALUE_TWO"
 msgid "2-tone"
-msgstr "双音"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_ROW_FIRST"
-msgid "First"
-msgstr "第一"
-
-#: core/ui/ui_menus.c
-msgctxt "PAGE_ROW_FIRST_CODE"
-msgid "First code"
-msgstr "第一码"
+msgid "First Hz"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_ROW_SECOND"
-msgid "Second"
-msgstr "另一"
-
-#: core/ui/ui_menus.c
-msgctxt "PAGE_ROW_SECOND_CODE"
-msgid "Second code"
-msgstr "另一码"
+msgid "Second Hz"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_LONG_USES_FIRST"
 msgid "A long tone holds the first tone"
-msgstr "长音只用第一音"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_HZ_RANGE"
+msgid "Tones go from 250 to 3500"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_BODY"
-msgid "FM only, including scan. A match plays an alert and opens the speaker."
-msgstr "仅 FM，扫描时听。匹配后播放警报，打开声音。"
+msgid "FM, including scan. On a channel, Page is Monitor or Selective."
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_HINT_TIME"
+msgid "Up/Down  OK sets"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_HINT"
 msgid "OK changes  Back"
-msgstr "OK 改  返回"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_HINT_HZ"
+msgid "Type the Hz  OK sets"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "SET_VALUE_BACKLIGHT_10S_DIM"
@@ -5013,11 +5053,6 @@ msgstr "其他通话组：不播放"
 msgctxt "CALL_HINT_MON_DMON"
 msgid "MON: digital monitor"
 msgstr "MON：数字监听"
-
-#: core/ui/ui_screens.c
-msgctxt "ACTIVITY_PAGE"
-msgid "Page "
-msgstr "警报 "
 
 #: core/ui/ui_screens.c
 msgctxt "ACTIVITY_STATE_SQUELCH_OPEN"

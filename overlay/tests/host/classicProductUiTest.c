@@ -6,6 +6,7 @@
 #include "uiFlowTest.c"
 #undef main
 #include "ui/ui_nav.h"
+#include "radio/qcii.h"
 
 int main(void)
 {
@@ -43,6 +44,29 @@ int main(void)
 		const flow_t dark = {"Classic Home dark identity", "theme:dark", home[i], "shows=Open25 shows=CLASSIC", 2, false};
 		run_flow(&light, sim_geom_find("240x320i10x5"), SIM_MAP_K, "Classic");
 		run_flow(&dark, sim_geom_find("240x320i10x5"), SIM_MAP_K, "Classic");
+	}
+	/* Fire Page: adjustable Tone A, Tone B, and Long tone durations in the radio menu. */
+	{
+		qcii_times_t def = { QCII_A_DS_DEF, QCII_B_DS_DEF, QCII_LONG_DS_DEF }, got;
+		qcii_program_set_times(&def);
+		sim_reset(sim_geom_find("240x320i10x5"), SIM_MAP_K); flows_run++;
+		ui_push(SCR_PAGE, 0);
+		if (!sim_run(
+			"wait:1 up expect:focus=Tone_times expect:shows=0.8/1.5/6.0s "
+			"ok expect:shows=Tone_A expect:shows=0.8_s expect:shows=Tone_B expect:shows=Long_tone "
+			"ok down down ok expect:shows=0.6_s "
+			"down ok up up up back expect:shows=1.5_s "
+			"down ok down down down down ok expect:shows=4.0_s "
+			"back expect:shows=0.6/1.5/4.0s",
+			error, sizeof error)) {
+			printf("FAIL Fire Page tone times flow: %s\n", error); fails++;
+		}
+		qcii_program_get_times(&got);
+		if (got.a_ds != 6 || got.b_ds != 15 || got.long_ds != 40) {
+			printf("FAIL Fire Page tone times values: got %u/%u/%u\n", got.a_ds, got.b_ds, got.long_ds);
+			fails++;
+		}
+		qcii_program_set_times(&def);
 	}
 	printf("Classic product: %d flows, %d failures\n", flows_run, fails);
 	return fails != 0;

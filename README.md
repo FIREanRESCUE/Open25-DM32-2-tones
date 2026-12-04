@@ -16,10 +16,15 @@ these to the Classic edition:
 
 - **Fire page.** On FM channels the radio listens for two-tone and long-tone pages
   and sounds an alert. Tones are typed in Hz (250 to 3500), up to eight sets, under
-  **Tools > Fire page**. It is receive only: the radio never sends paging tones.
+  **Tools > Fire page**. Minimum Tone A (0.3–3.0 s), Tone B (0.5–5.0 s), and Long
+  tone (2.0–10.0 s) durations can also be adjusted in the radio under
+  **Tools > Fire page > Tone times**. It is receive only: the radio never sends
+  paging tones.
 - **Monitor or Selective call, per channel.** A Monitor channel plays all traffic
   and alerts on a page. A Selective call channel stays quiet until one of your
-  tones is heard, then plays the voice that follows for about 45 seconds.
+  tones is heard, then opens for carrier-squelched voice (bypassing PL/DCS and
+  Selective Call) for about 45 seconds without open-squelch static between
+  transmissions.
 - **Paging while scanning.** Scan stays on a channel while one of your tones is
   coming in.
 - **Scan behind the selected channel.** The screen and the talk button stay on the
@@ -44,10 +49,8 @@ this repository, with the radio turned on normally.
 
 **What you need**
 
-- [`firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin`](firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin),
-  also attached to the
-  [30 Nov 2026 release](https://github.com/FIREanRESCUE/Open25-DM32-2-tones/releases/tag/two-tone-2026-11-30).
-  SHA-256 `f645978939a102edd38de6b2dc379e5c718d35eac00dbec9dea2829e0f6e2ab5`
+- [`firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin).
+  SHA-256 `fdd92f6549dc8fcfd9f4d749fb9e3b0c18995bfbb4191faf7482dfd7b1d0c302`
   (997,124 bytes). It includes the DMR voice codec from Baofeng's published
   DM-32UV stock firmware.
 - [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
@@ -56,7 +59,7 @@ this repository, with the radio turned on normally.
 **Steps**
 
 1. Install and open Baofeng DM-32UV CPS v1.45. Choose **Tools**, then the
-   firmware updater, and select `open25-classic-two-tone-2026-11-30-BFUV32.bin`.
+   firmware updater, and select `open25-classic-two-tone-2026-12-03-BFUV32.bin`.
 2. Turn the radio **off**. Hold **PTT** and the **side key below PTT** (SK1), then
    turn the radio **on** while holding both. A steady green light means update
    mode. Connect the programming cable.
@@ -180,7 +183,7 @@ released r14, use the `classic-0.1.0-rc1-r14` tag.
 
 For **this repository**, follow [Install this firmware](#install-this-firmware)
 above. The file to write is
-[`firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin`](firmware/open25-classic-two-tone-2026-11-30-BFUV32.bin),
+[`firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-03-BFUV32.bin),
 using the firmware updater under **Tools** in
 [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
 Then program

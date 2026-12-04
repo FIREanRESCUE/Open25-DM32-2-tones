@@ -2198,6 +2198,11 @@ msgid "Battery saver"
 msgstr "Ahorro batería"
 
 #: core/ui/ui_menus.c
+msgctxt "CHAN_LABEL_PAGE"
+msgid "Page"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "CHAN_ROW_TUNE_TO"
 msgid "Tune to this ch"
 msgstr "Ir a este canal"
@@ -2236,6 +2241,16 @@ msgstr "Omitido"
 msgctxt "CHAN_VALUE_SCANNED"
 msgid "Scanned"
 msgstr "Escaneado"
+
+#: core/ui/ui_menus.c
+msgctxt "CHAN_VALUE_SELECTIVE"
+msgid "Selective"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "CHAN_VALUE_MONITOR"
+msgid "Monitor"
+msgstr ""
 
 #: core/ui/ui_menus.c core/ui/ui_svc_storage.c
 msgctxt "TOAST_NAME_FIRST"
@@ -3435,7 +3450,7 @@ msgstr "Zonas/Can recibidos"
 #: core/ui/ui_menus.c
 msgctxt "TOOLS_ROW_FIRE_PAGE"
 msgid "Fire page"
-msgstr "Aviso de bomberos"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "WORD_DUAL_WATCH"
@@ -3453,6 +3468,21 @@ msgid "Serial"
 msgstr "Serie"
 
 #: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TONE_A"
+msgid "Tone A"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TONE_B"
+msgid "Tone B"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TONE_LONG"
+msgid "Long tone"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "KEYFN_VALUE_MONITOR"
 msgid "Monitor"
 msgstr "Monitor"
@@ -3460,57 +3490,67 @@ msgstr "Monitor"
 #: core/ui/ui_menus.c
 msgctxt "PAGE_WORD_SLOT"
 msgid "Slot"
-msgstr "Memoria"
+msgstr ""
 
-#: core/ui/ui_menus.c core/ui/ui_screens.c
+#: core/ui/ui_menus.c
 msgctxt "PAGE_VALUE_LONG"
 msgid "Long"
-msgstr "Largo"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_ROW_TIMES"
+msgid "Tone times"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_ROW_TYPE"
 msgid "Type"
-msgstr "Tipo"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_VALUE_TWO"
 msgid "2-tone"
-msgstr "2 tonos"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_ROW_FIRST"
-msgid "First"
-msgstr "Primero"
-
-#: core/ui/ui_menus.c
-msgctxt "PAGE_ROW_FIRST_CODE"
-msgid "First code"
-msgstr "Primer código"
+msgid "First Hz"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_ROW_SECOND"
-msgid "Second"
-msgstr "Segundo"
-
-#: core/ui/ui_menus.c
-msgctxt "PAGE_ROW_SECOND_CODE"
-msgid "Second code"
-msgstr "Segundo código"
+msgid "Second Hz"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_LONG_USES_FIRST"
 msgid "A long tone holds the first tone"
-msgstr "Un tono largo mantiene el primero"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_HZ_RANGE"
+msgid "Tones go from 250 to 3500"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_BODY"
-msgid "FM only, including scan. A match plays an alert and opens the speaker."
-msgstr "Solo FM, también al escanear. Una coincidencia toca una alerta y abre el altavoz."
+msgid "FM, including scan. On a channel, Page is Monitor or Selective."
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_HINT_TIME"
+msgid "Up/Down  OK sets"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "PAGE_HINT"
 msgid "OK changes  Back"
-msgstr "OK cambia  Atrás"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PAGE_HINT_HZ"
+msgid "Type the Hz  OK sets"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "SET_VALUE_BACKLIGHT_10S_DIM"
@@ -5011,11 +5051,6 @@ msgstr "Otro TG: no se oye"
 msgctxt "CALL_HINT_MON_DMON"
 msgid "MON: digital monitor"
 msgstr "MON: monitor digital"
-
-#: core/ui/ui_screens.c
-msgctxt "ACTIVITY_PAGE"
-msgid "Page "
-msgstr "Aviso "
 
 #: core/ui/ui_screens.c
 msgctxt "ACTIVITY_STATE_SQUELCH_OPEN"
