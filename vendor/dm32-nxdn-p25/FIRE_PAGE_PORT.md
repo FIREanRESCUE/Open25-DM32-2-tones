@@ -58,4 +58,5 @@ The patch against a prepared `build/current` (pre-QCII) is
 | `platform/hrc7000/dmr_glue.c` | `qcii_fm_bind()` at modem init |
 | `boards/dm32/radio_dm32.c` | `page_listen` keeps FM on the modem while decoding |
 | `core/cps/cps_openfw.c` | Open25 CPS `Q` read/write for Fire page tones |
+| `core/radio/radio_sm.c` | Background zone scan (`scan_home`): UI/PTT stay on selected channel |
 | `config/features.mk` / `core/config.h` | `CONFIG_QCII` (defaults with FM) |

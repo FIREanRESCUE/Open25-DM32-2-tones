@@ -1,27 +1,42 @@
 diff -ruN qcii-patch-before/boards/dm32/radio_dm32.c qcii-patch-after/boards/dm32/radio_dm32.c
 --- qcii-patch-before/boards/dm32/radio_dm32.c	2026-12-05 00:49:42.000000000 +0000
-+++ qcii-patch-after/boards/dm32/radio_dm32.c	2026-12-05 00:55:31.759698898 +0000
-@@ -128,6 +128,9 @@
++++ qcii-patch-after/boards/dm32/radio_dm32.c	2026-12-05 00:58:33.611554316 +0000
+@@ -128,6 +128,7 @@
  static bool rx_audio;		// the squelch is open (the radio's audio hook)
  static bool asleep;		// the receiver is powered down between listen windows (rx_sleep)
  static bool aprs_listen;	// APRS takes the HR_C7000's FM audio (aprs_listen_route)
-+#if CONFIG_QCII
 +static bool page_listen;	// Fire page listens for its tones on the same audio (page_listen_route)
-+#endif
  static bool afsk_tx;		// APRS tones play through the prompt FIFO into the modulator (afsk_tx_route)
  
  // The speaker amplifier is on while any user wants it
-@@ -149,6 +152,9 @@
+@@ -364,6 +365,26 @@
+ }
  #endif
  
- static void speaker_source(void);
 +#if CONFIG_QCII
-+static void page_listen_route(bool on);
++// Fire page listens (fm_rx_audio.c's tap): as for APRS, the FD6818's audio stays on the HR_C7000's input with the
++// squelch open. On the analog speaker path it leaves that input, so a page on a Monitor channel, where the speaker
++// plays the channel, never reached the tone decoder. The speaker plays the channel through the codec meanwhile
++static void page_listen_route(bool on)
++{
++	page_listen = on;
++	rx_gate();	// before the source switch, as in audio()
++	uint32_t s = hrc_irq_save();	// dm32_speaker_pcm runs speaker_source from the audio task
++	if (rx_audio) {
++		amp(AMP_RADIO, false);	// the source changes under an open squelch: no click
++	}
++	speaker_source();
++	if (rx_audio) {
++		amp(AMP_RADIO, true);
++	}
++	hrc_irq_restore(s);
++}
 +#endif
- static void rx_gate(void);
- static void ring_play(void);
- static void amp(uint8_t who, bool on);
-@@ -420,6 +426,9 @@
++
+ #if CONFIG_APRS_AFSK
+ static bool afsk_tx_route(bool on);
+ static void aprs_listen_route(bool on);
+@@ -420,6 +441,9 @@
  	hrc_dmr_board_init(&modem, &dmr_board);
  	hrc_audio_pcm_attach(&modem, dm32_speaker_pcm);
  	hrc_fm_rx_attach(&modem);
@@ -31,43 +46,32 @@ diff -ruN qcii-patch-before/boards/dm32/radio_dm32.c qcii-patch-after/boards/dm3
  #if CONFIG_APRS_AFSK
  	hrc_afsk_attach(&modem, &afsk_board);
  #endif
-@@ -802,15 +811,16 @@
+@@ -802,15 +826,15 @@
  // HR_C7000's ADC, so DMR receive finds no sync while it is high. PTB14 is driven as its complement, as on the other
  // FD6818 board; during a transmission the TX path owns PTB14 (the microphone route).
  //
 -// While APRS listens the HR_C7000 must hear the FD6818 all the time (its FM receive audio is what the demodulator
 -// gets, squelch open or not), so PTB15 stays 0 and an open squelch plays FM through the HR_C7000's own FM playback
 -// (AUDIO_CONTROL b6) and the codec instead
++// While APRS or Fire page listens the HR_C7000 must hear the FD6818 all the time (its FM receive audio is what the
++// demodulator and the tone decoder get, squelch open or not), so PTB15 stays 0 and an open squelch plays FM through
++// the HR_C7000's own FM playback (AUDIO_CONTROL b6) and the codec instead
  #if CONFIG_VOX && CONFIG_DMR
  uint8_t dm32_vox_level(void)
  {
  	// While listening for VOX the codec needs the physical microphone, even before the first PTT.
  	// FM TX, received audio and the APRS demodulator own their respective routes.
-+	#if CONFIG_QCII
+-	if (!transmitting && (mode != RADIO_MODE_FM || rx_audio || aprs_listen || pcm_on))
 +	if (!transmitting && (mode != RADIO_MODE_FM || rx_audio || aprs_listen || page_listen || pcm_on))
-+#else
- 	if (!transmitting && (mode != RADIO_MODE_FM || rx_audio || aprs_listen || pcm_on))
-+#endif
  		return 0;
  	if (!transmitting)
  		hrc_pin_write(PIN_MIC_PATH, false);
-@@ -818,23 +828,52 @@
- }
- #endif
- 
-+// While APRS or Fire page listens the HR_C7000 must hear the FD6818 all the time (its FM receive audio is what the
-+// demodulator and the tone decoder get, squelch open or not), so PTB15 stays 0 and an open squelch plays FM through
-+// the HR_C7000's own FM playback (AUDIO_CONTROL b6) and the codec instead
- static void speaker_source(void)
+@@ -822,13 +846,14 @@
  {
  	// The FD6818's output is squelched noise while the squelch is closed: the speaker listens to it only while it is open
  	bool fm_open = mode == RADIO_MODE_FM && !transmitting && !pcm_on && rx_audio;
 -	bool analog = fm_open && !aprs_listen;
-+#if CONFIG_QCII
 +	bool listen = aprs_listen || page_listen;
-+#else
-+	bool listen = aprs_listen;
-+#endif
 +	bool analog = fm_open && !listen;
  	hrc_pin_write(PIN_SPK_SOURCE, analog);
  	if (!transmitting) {
@@ -79,36 +83,18 @@ diff -ruN qcii-patch-before/boards/dm32/radio_dm32.c qcii-patch-after/boards/dm3
  		uint32_t s = hrc_irq_save();	// the AUDIO_CONTROL shadow is shared with the audio task
  		hrc7000_audio_bits(&modem, play ? C7_AUDIO_FM_PLAY : 0, play ? 0 : C7_AUDIO_FM_PLAY);
  		hrc_irq_restore(s);
+@@ -866,7 +891,7 @@
+ static void rx_gate(void)
+ {
+ 	if (rf_b && mode == RADIO_MODE_FM) {
+-		bool open = !transmitting && (rx_audio || aprs_listen);
++		bool open = !transmitting && (rx_audio || aprs_listen || page_listen);
+ 		fd6818_write(&fd, FD_REG_RX_GATE, open ? FD_RX_GATE_OPEN : FD_RX_GATE_CLOSED);
  	}
  }
- 
-+#if CONFIG_QCII
-+// Fire page listens (fm_rx_audio.c's tap): as for APRS, the FD6818's audio stays on the HR_C7000's input with the
-+// squelch open. On the analog speaker path it leaves that input, so a page on a Monitor channel, where the speaker
-+// plays the channel, never reached the tone decoder. The speaker plays the channel through the codec meanwhile
-+static void page_listen_route(bool on)
-+{
-+	uint32_t s = hrc_irq_save();	// dm32_speaker_pcm runs speaker_source from the audio task
-+	if (on != page_listen) {
-+		page_listen = on;
-+		if (rx_audio) {
-+			amp(AMP_RADIO, false);	// the source changes under an open squelch: no click
-+		}
-+		speaker_source();
-+		if (rx_audio) {
-+			amp(AMP_RADIO, true);
-+		}
-+	}
-+	hrc_irq_restore(s);
-+}
-+#endif
-+
- #if CONFIG_APRS_AFSK
- // APRS listens (hrc_afsk.c): the FD6818's audio stays on the HR_C7000's input, which also plays it to the speaker
- static void aprs_listen_route(bool on)
 diff -ruN qcii-patch-before/config/features.mk qcii-patch-after/config/features.mk
 --- qcii-patch-before/config/features.mk	2026-12-05 00:49:41.000000000 +0000
-+++ qcii-patch-after/config/features.mk	2026-12-05 00:52:53.409090471 +0000
++++ qcii-patch-after/config/features.mk	2026-12-05 00:52:53.000000000 +0000
 @@ -17,6 +17,9 @@
  
  # analog FM receive and transmit
@@ -142,7 +128,7 @@ diff -ruN qcii-patch-before/config/features.mk qcii-patch-after/config/features.
      $(error CONFIG_SUBTONE=y needs CONFIG_FM=y)
 diff -ruN qcii-patch-before/core/codeplug/codeplug.c qcii-patch-after/core/codeplug/codeplug.c
 --- qcii-patch-before/core/codeplug/codeplug.c	2026-12-05 00:49:41.000000000 +0000
-+++ qcii-patch-after/core/codeplug/codeplug.c	2026-12-05 00:51:46.348233598 +0000
++++ qcii-patch-after/core/codeplug/codeplug.c	2026-12-05 00:51:46.000000000 +0000
 @@ -78,6 +78,7 @@
  #define FLAG4_ZONE_SKIP	0x20u	// zone scan skip
  #define FLAG4_RX_ONLY	0x04u
@@ -174,7 +160,7 @@ diff -ruN qcii-patch-before/core/codeplug/codeplug.c qcii-patch-after/core/codep
  	put16(&r[CH_CONTACT], ch->contact);
 diff -ruN qcii-patch-before/core/codeplug/codeplug.h qcii-patch-after/core/codeplug/codeplug.h
 --- qcii-patch-before/core/codeplug/codeplug.h	2026-12-05 00:49:41.000000000 +0000
-+++ qcii-patch-after/core/codeplug/codeplug.h	2026-12-05 00:51:46.348233598 +0000
++++ qcii-patch-after/core/codeplug/codeplug.h	2026-12-05 00:51:46.000000000 +0000
 @@ -48,6 +48,9 @@
  	bool accept_bad_crc;
  	uint8_t dmr_crc_diag;	// CP_CRC_* on a saved conventional DMR channel
@@ -187,7 +173,7 @@ diff -ruN qcii-patch-before/core/codeplug/codeplug.h qcii-patch-after/core/codep
  	uint8_t sfr_flag1;
 diff -ruN qcii-patch-before/core/config.h qcii-patch-after/core/config.h
 --- qcii-patch-before/core/config.h	2026-12-05 00:49:41.000000000 +0000
-+++ qcii-patch-after/core/config.h	2026-12-05 00:52:53.409090471 +0000
++++ qcii-patch-after/core/config.h	2026-12-05 00:52:53.000000000 +0000
 @@ -10,6 +10,10 @@
  #ifndef CONFIG_FM
  #define CONFIG_FM			1
@@ -210,17 +196,17 @@ diff -ruN qcii-patch-before/core/config.h qcii-patch-after/core/config.h
  #if CONFIG_AUDIO_PROBE && !(CONFIG_DEBUGLINK && CONFIG_DMR)
 diff -ruN qcii-patch-before/core/cps/cps_openfw.c qcii-patch-after/core/cps/cps_openfw.c
 --- qcii-patch-before/core/cps/cps_openfw.c	2026-12-05 00:49:39.000000000 +0000
-+++ qcii-patch-after/core/cps/cps_openfw.c	2026-12-05 01:03:57.480670919 +0000
-@@ -11,6 +11,9 @@
- #include "settings/settings.h"
- #include "settings/settings_pin.h"
- #include "storage/storage.h"
++++ qcii-patch-after/core/cps/cps_openfw.c	2026-12-05 01:01:37.599630974 +0000
+@@ -8,6 +8,9 @@
+ #include "board.h"
+ #include "codeplug/codeplug.h"
+ #include "codeplug/codeplug_kv.h"
 +#if CONFIG_QCII
 +#include "radio/qcii.h"
 +#endif
- 
- #ifndef RFOUNDRY_GIT
- #define RFOUNDRY_GIT "unknown"
+ #include "settings/settings.h"
+ #include "settings/settings_pin.h"
+ #include "storage/storage.h"
 @@ -475,6 +478,44 @@
  	}
  }
@@ -266,10 +252,10 @@ diff -ruN qcii-patch-before/core/cps/cps_openfw.c qcii-patch-after/core/cps/cps_
  // --- C: control. Every reply is '-' ("done") ---
  
  static void cmd_control(void)
-@@ -570,6 +611,16 @@
- 			return -1;
+@@ -547,6 +588,16 @@
+ 		default:
+ 			return 2;
  		}
- 		return 2;
 +#if CONFIG_QCII
 +	case 'Q':
 +		if (req_len < 2) {
@@ -280,21 +266,21 @@ diff -ruN qcii-patch-before/core/cps/cps_openfw.c qcii-patch-after/core/cps/cps_
 +		}
 +		return 2;
 +#endif
- 	default:	// D (our data service host commands: not on this radio yet), anything else
- 		return -1;
- 	}
-@@ -602,6 +653,11 @@
- 		send(r, sizeof(r));
+ 	case 'C':
+ 		if (req_len < 2) {
+ 			return 0;
+@@ -597,6 +648,11 @@
+ 	case 'C':
+ 		cmd_control();
  		break;
- 	}
 +#if CONFIG_QCII
 +	case 'Q':
 +		cmd_page(n);
 +		break;
 +#endif
- 	default:
- 		refuse();
- 		break;
+ 	case 'D': {
+ 		uint8_t r[3] = { 'D', n > 1 ? req[1] : 0, 0 };	// "failed": no data service on this radio yet
+ 		send(r, sizeof(r));
 @@ -612,7 +668,11 @@
  // burst of noise bytes (0xFC, 0xFE) between requests; answered '-', it was read as the reply to the next request
  static bool junk(uint8_t b)
@@ -310,46 +296,32 @@ diff -ruN qcii-patch-before/core/cps/cps_openfw.c qcii-patch-after/core/cps/cps_
  // Take complete requests off the front of the buffer, dropping noise in front of one (counted, never answered). After
 diff -ruN qcii-patch-before/core/radio/beep.c qcii-patch-after/core/radio/beep.c
 --- qcii-patch-before/core/radio/beep.c	2026-12-05 00:49:40.000000000 +0000
-+++ qcii-patch-after/core/radio/beep.c	2026-12-05 00:51:57.420358289 +0000
-@@ -49,6 +49,8 @@
- // A double ring for an incoming call alert.
++++ qcii-patch-after/core/radio/beep.c	2026-12-05 00:58:44.579498297 +0000
+@@ -50,6 +50,8 @@
  static const beep_seg_t p_call_alert[] = { { 1600, 130 }, { 0, 80 }, { 1600, 130 } };
  // Two rising notes: back on the trunked system
-+// Three high beeps: a Quick Call II page
-+static const beep_seg_t p_page[] = { { 1760, 140 }, { 0, 70 }, { 1760, 140 }, { 0, 70 }, { 1760, 140 }, { 0, 70 } };
  static const beep_seg_t p_system_back[] = { { 1000, 60 }, { 0, 60 }, { 1400, 60 } };
++// Three high beeps, unlike the emergency warble or the message chime: a Quick Call II page
++static const beep_seg_t p_page[] = { { 1760, 140 }, { 0, 70 }, { 1760, 140 }, { 0, 70 }, { 1760, 140 }, { 0, 70 } };
  // The speaker test (tests/hil/test_speaker.py): silence with the route up (a pop or a click there is the route's, not
  // the sweep's), the sweep, a short tail
-@@ -64,9 +66,6 @@
- 	[BEEP_TX_PERMIT] = PAT(p_permit),
- 	[BEEP_TX_DENY] = PAT(p_deny),
- 	[BEEP_CALL_END] = PAT(p_call_end),
--#if CONFIG_DMR
--	[BEEP_DMR_ROGER] = PAT(p_dmr_roger),
--#endif
- 	[BEEP_TOT_WARN] = PAT(p_tot),
- 	[BEEP_BATTERY_LOW] = PAT(p_batt_low),
- 	[BEEP_BATTERY_CRIT] = PAT(p_batt_crit),
-@@ -76,8 +75,10 @@
- 	[BEEP_TX_PERMIT_SHORT] = PAT(p_permit),
- 	[BEEP_SWEEP] = PAT(p_sweep),
+ static const beep_seg_t p_sweep[] = { { 0, 400 }, { BEEP_HZ_SWEEP, 4000 }, { 0, 200 } };
+@@ -78,6 +80,7 @@
  	[BEEP_SYSTEM_BACK] = PAT(p_system_back),
--	[BEEP_CALL_ALERT] = PAT(p_call_alert),
+ 	[BEEP_CALL_ALERT] = PAT(p_call_alert),
  	[BEEP_TX_PERMIT_DV] = PAT(p_permit_dv),
-+	[BEEP_CALL_ALERT] = PAT(p_call_alert),
-+	[BEEP_DMR_ROGER] = PAT(p_dmr_roger),
 +	[BEEP_PAGE] = PAT(p_page),
  };
  
  // One period of a sine, Q15
 diff -ruN qcii-patch-before/core/radio/beep.h qcii-patch-after/core/radio/beep.h
 --- qcii-patch-before/core/radio/beep.h	2026-12-05 00:49:40.000000000 +0000
-+++ qcii-patch-after/core/radio/beep.h	2026-12-05 00:51:46.368233816 +0000
++++ qcii-patch-after/core/radio/beep.h	2026-12-05 00:58:44.579498297 +0000
 @@ -36,6 +36,7 @@
  	BEEP_TX_PERMIT_DV,	// P25 / NXDN: talk now, played before keying (Motorola ASTRO 25 style)
  	BEEP_CALL_ALERT,	// incoming DMR call alert
  	BEEP_DMR_ROGER,		// local PTT release confirmation
-+	BEEP_PAGE,		// Quick Call II page heard (core/radio/qcii.h)
++	BEEP_PAGE,		// Quick Call II page heard (core/radio/qcii.h): a local alert, not a transmitted tone
  	BEEP_COUNT
  } beep_t;
  
@@ -1179,7 +1151,7 @@ diff -ruN qcii-patch-before/core/radio/qcii.h qcii-patch-after/core/radio/qcii.h
 +#endif
 diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/radio_sm.c
 --- qcii-patch-before/core/radio/radio_sm.c	2026-12-05 00:49:42.000000000 +0000
-+++ qcii-patch-after/core/radio/radio_sm.c	2026-12-05 00:59:29.711362190 +0000
++++ qcii-patch-after/core/radio/radio_sm.c	2026-12-05 01:08:38.547951264 +0000
 @@ -12,6 +12,9 @@
  #include "radio/tones.h"
  #include "settings/settings.h"
@@ -1205,7 +1177,26 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
  static const uint32_t vfo_start_hz[] = { 146520000, 145500000, 446000000, 433500000 };
  
  // Used ahead of their definitions by the emergency and trunking code
-@@ -808,7 +819,14 @@
+@@ -523,6 +534,10 @@
+ 			return (v->nxdn.flags & RADIO_NXDN_PLAYED) != 0;
+ 		}
+ #endif
++#if CONFIG_QCII
++		if (v->ch.mode == RADIO_MODE_FM && qcii_quiet(v->ch.selective) && !v->monitor)
++			return false;	// selective call: a carrier is not a call until a tone matches
++#endif
+ 		return true;		// FM: the squelch opened, something plays
+ 	default:
+ 		return false;
+@@ -803,12 +818,18 @@
+ 
+ // Speaker and LEDs follow the state; only changes go to the board
+ // FM: the board's speaker path follows the squelch (or the monitor). DMR voice goes out as PCM from the vocoder
+-// (core/dmr/ambe routes the speaker itself); the green LED shows a call being played
++// (core/dmr/ambe routes the speaker itself); the green LED shows a call being played.
++// A selective-call channel keeps that path shut until a tone matches. A monitor channel plays every
++// transmission and still alerts. The side-key monitor still opens a selective channel.
+ static void outputs(radio_sm_t *sm)
  {
  	bool tx = sm->view.state == RS_TX;
  	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch);
@@ -1214,63 +1205,370 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
 +#if CONFIG_QCII
 +	page_gate = page_gates_audio(sm);
 +#endif
-+	// Monitor overrides; Selective call stays muted until a programmed tone matches (page_gates_audio)
-+	bool open = !tx && fm && !sm->view.am_unavailable && (sm->view.monitor ||
-+		(sm->view.state == RS_TX_DENIED && sm->deny_rx) ||
-+		(sm->view.state == RS_RX && !page_gate));
++	bool open = !tx && fm && !sm->view.am_unavailable && (sm->view.monitor || (sm->view.state == RS_RX && !page_gate) || (sm->view.state == RS_TX_DENIED && sm->deny_rx));
  #if CONFIG_APRS_RX && CONFIG_DUAL_WATCH
  	if (open && aprs_dual_packet(sm, sm->led_now) != APRS_RX_PACKET_NONE)
  		open = false;
-@@ -1766,6 +1784,9 @@
- 
- static bool key_tx(const radio_sm_t *sm, uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tone)
- {
+@@ -1131,6 +1152,11 @@
+ 	}
+ #endif
+ 	radio_mode_t board_mode = air ? RADIO_MODE_DMR : mode;
++#if CONFIG_QCII
++	if (board_mode != RADIO_MODE_FM || sm->view.am) {
++		page_stop();		// release the FM RX audio tap before switching to DMR / P25 / NXDN or AM
++	}
++#endif
+ 	if (board_mode != sm->board_mode) {
+ 		sm->board_mode = board_mode;
+ 		board.radio->set_mode(board_mode);
+@@ -1761,6 +1787,9 @@
+ #if CONFIG_DMR_REPLAY
+ 	ambeVoiceReplayRetune();
+ #endif
 +#if CONFIG_QCII
 +	page_stop();
 +#endif
- 	return !board_manual_fm_tx_only(hz) && key_rf(sm, hz, bw, power, tone);
+ 	return board.radio->tx(hz, bw, power, tone);
  }
  
-@@ -5719,7 +5740,11 @@
+@@ -4817,11 +4846,58 @@
+ }
+ #endif
+ 
++// Background zone scan: the selected channel stays the radio's channel while the receiver looks at the others.
++// The screens keep it (radio_sm_shown_view) until a stop has a signal; PTT talks on it and the scan goes on after.
++static bool scan_home_on;
++static bool scan_home_talk;
++static channel_t scan_home_ch;
++static uint16_t scan_home_number;
++
++static bool scan_home(const radio_sm_t *sm)
++{
++	return scan_home_on && sm->scan.kind == SCAN_ZONE;
++}
++
++static bool scan_home_searching(const radio_sm_t *sm)
++{
++	return scan_home(sm) && (sm->scan.phase == SCAN_PH_LISTEN || sm->scan.phase == SCAN_PH_PROBE);
++}
++
++static void scan_shown_view(const radio_sm_t *sm, radio_view_t *v)
++{
++	if (!scan_home_searching(sm) || v->vfo || v->zone_pos == sm->scan.origin_pos) {
++		return;
++	}
++	if (v->state == RS_RX) {
++		v->state = RS_IDLE;
++	}
++	v->ch = scan_home_ch;
++	v->zone_pos = sm->scan.origin_pos;
++	v->channel_number = scan_home_number;
++}
++
++static bool scan_home_tune(radio_sm_t *sm, uint32_t now_ms)
++{
++	if (!sm->view.vfo && sm->view.zone_pos == sm->scan.origin_pos) {
++		return true;
++	}
++	channel_t ch;
++	if (sm->scan.origin_pos >= sm->zone.count ||
++	    !channel_read(sm->zone.channels[sm->scan.origin_pos], &ch)) {
++		return false;
++	}
++	set_channel(sm, sm->scan.origin_pos, &ch);
++	tune(sm, now_ms);
++	scan_tuned(&sm->scan, now_ms);
++	return true;
++}
++
+ static bool scan_usable(uint16_t pos, void *ctx)
+ {
+ 	const radio_sm_t *sm = ctx;
+ 	channel_t ch;
+-	return pos < sm->zone.count && channel_read(sm->zone.channels[pos], &ch) && !ch.scan_skip &&
++	return pos < sm->zone.count && channel_read(sm->zone.channels[pos], &ch) &&
++	       (!ch.scan_skip || (scan_home(sm) && pos == sm->scan.origin_pos)) &&
+ 	       scan_listens(&ch, sm->zone.channels[pos]);
+ }
+ 
+@@ -5214,6 +5290,7 @@
+ 	bool hear_all = hear_all_on(sm);	// never in dual watch (hear_all_on)
+ #endif
+ 	scan_end(sc);
++	scan_home_on = scan_home_talk = false;
+ 	sm->view.scan_last_stop = 0;
+ 	if (cancel) {
+ 		if (kind == SCAN_DUAL) {
+@@ -5413,6 +5490,10 @@
+ 		}
+ 	}
+ 	if (kind != SCAN_VFO) {
++		scan_home_on = kind == SCAN_ZONE;
++		scan_home_talk = false;
++		scan_home_ch = sm->view.ch;
++		scan_home_number = sm->view.channel_number;
+ 		// Nothing to scan when no other channel qualifies
+ 		scan_t probe = *sc;
+ 		if (sc->watch && sc->priority_pos == sm->view.zone_pos)
+@@ -5420,6 +5501,7 @@
+ 		int next = scan_next_pos(&probe, sm->zone.count, scan_usable, sm);
+ 		if (next < 0 || next == sm->view.zone_pos) {
+ 			scan_end(sc);
++			scan_home_on = false;
+ 			return;
+ 		}
+ 	}
+@@ -5652,8 +5734,16 @@
+ 		}
+ #endif
+ 		uint32_t since = now_ms - sc->tuned_ms;
++#if CONFIG_QCII
++		// A page on this look: stay until the tones finish and the voice hold ends, then the look ends as usual.
++		if (page_want(sm) && (qcii_busy() || qcii_hold_open(now_ms)))
++			return true;
++#endif
+ 		if (since >= sc->cfg.settle_ms && scan_carrier_heard(sm, st, now_ms)) {
+-			sm->dual_peek_heard = true;
++#if CONFIG_QCII
++			if (!(page_want(sm) && sm->view.ch.selective))
++#endif
++				sm->dual_peek_heard = true;
+ 		}
+ 		if (since < dwell) {
+ 			return true;
+@@ -5692,10 +5782,33 @@
+ }
+ #endif
+ 
++#if CONFIG_QCII
++// The stored dwell of the running scan (as scan_config sets it). page_carrier: this stop has a signal, so stay long
++// enough for one tone block. A quiet channel keeps the stored dwell: nine quiet channels at 400 ms was long enough to
++// miss a call.
++static uint16_t scan_dwell_now(const radio_sm_t *sm, bool page_carrier)
++{
++	uint16_t dwell = sm->scan.kind == SCAN_ZONE ? sm->set.zone_scan_dwell_ms : sm->set.scan_dwell_ms;
++	if (dwell < sm->scan.cfg.settle_ms)
++		dwell = sm->scan.cfg.settle_ms;
++	if (sm->scan.kind == SCAN_DUAL && dwell < RADIO_SCAN_DUAL_MIN_DWELL_MS)
++		dwell = RADIO_SCAN_DUAL_MIN_DWELL_MS;
++	if (page_carrier && dwell < QCII_SCAN_DWELL_MS)
++		dwell = QCII_SCAN_DWELL_MS;
++	return dwell;
++}
++#endif
++
+ // Every poll while scanning: pause on the monitor, what the receiver hears, move on
+ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_ms)
+ {
+ 	scan_t *sc = &sm->scan;
++#if CONFIG_QCII
++	bool page = page_want(sm);
++	bool page_carrier = false;
++	if (sc->kind == SCAN_DUAL)
++		sc->cfg.dwell_ms = scan_dwell_now(sm, false);	// the stop before may have been stretched
++#endif
+ #if CONFIG_DUAL_WATCH
+ 	if (sc->kind == SCAN_DUAL && board.rx2 != NULL && rx2_service(sm, now_ms)) {
+ 		scan_publish(sm);
+@@ -5719,7 +5832,12 @@
  		return;
  	}
  #endif
--	scan_pause(sc, sm->view.monitor, now_ms);
-+	scan_pause(sc, sm->view.monitor
++	// A paging tone in progress is not a carrier yet. Pausing keeps this stop until the pair finishes or fails.
 +#if CONFIG_QCII
-+		|| (page_want(sm) && qcii_busy())
++	scan_pause(sc, sm->view.monitor || (page && qcii_busy()), now_ms);
++#else
+ 	scan_pause(sc, sm->view.monitor, now_ms);
 +#endif
-+		, now_ms);
  	bool dmr = sm->view.ch.mode == RADIO_MODE_DMR;
  	bool air = air_mode(sm->view.ch.mode);
  	bool carrier = scan_carrier_heard(sm, st, now_ms);
-@@ -9348,7 +9373,10 @@
- 	sm->view.volume_step = RADIO_VOLUME_DEFAULT;
+@@ -5769,6 +5887,18 @@
+ #endif
+ 	{
+ 		active = sm->view.state == RS_RX && (sm->view.squelch != 0 || carrier);
++#if CONFIG_QCII
++		// A page is a tone on a carrier. Stretch this stop only after the retune reading is this channel's.
++		page_carrier = page && carrier && now_ms - sc->tuned_ms >= sc->cfg.settle_ms && !qcii_hold_open(now_ms);
++		// A selective channel does not park on ordinary traffic. A tone in progress is already a pause, and a match holds.
++		if (page && sm->view.ch.selective && !qcii_busy() && !qcii_hold_open(now_ms)) {
++			active = false;
++			carrier = false;
++		} else if (page && qcii_hold_open(now_ms)) {
++			// A matched page opens the speaker with no CTCSS. Hold the stop the same way a signal does.
++			active = true;
++		}
++#endif
+ 	}
+ 	if (sc->kind != SCAN_DUAL) {
+ 		// A rejected call's earlier carrier must not keep the scanner probing this stop.
+@@ -5789,6 +5919,10 @@
+ 		}
+ 		sc->cfg.dwell_ms = dwell < sc->cfg.settle_ms ? sc->cfg.settle_ms : dwell;
+ 	}
++#if CONFIG_QCII
++	if (page_carrier)
++		sc->cfg.dwell_ms = scan_dwell_now(sm, true);
++#endif
+ 	// A no-tone FM carrier still needs a poll for the squelch, which runs after this scan step.
+ 	sc->cfg.probe_ms = dmr ? RADIO_SCAN_DMR_PROBE_MS : air ? RADIO_SCAN_AIR_PROBE_MS :
+ 			   tone_needed(sm) ? RADIO_SCAN_FM_PROBE_MS : RADIO_POLL_MS;
+@@ -5847,6 +5981,9 @@
+ 		sm->dual_keep[0].valid = sm->dual_keep[1].valid = false;
+ #endif
+ 	}
++	if (scan_home_searching(sm)) {
++		cancel = true;
++	}
+ 	scan_stop(sm, cancel, now_ms);
+ }
+ 
+@@ -5886,7 +6023,7 @@
+ 		break;
+ 	case RSCAN_NUISANCE:
+ 	case RSCAN_NUISANCE_AT: {
+-		if (!scan_on(&sm->scan) || dual_running(sm))
++		if (!scan_on(&sm->scan) || dual_running(sm) || scan_home_searching(sm))
+ 			break;
+ 		bool vfo = sm->scan.kind == SCAN_VFO;
+ 		uint32_t current = vfo ? sm->view.ch.rx_hz : RADIO_SCAN_ZONE_STOP | sm->view.zone_pos;
+@@ -6131,6 +6268,9 @@
+ 
+ void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v)
+ {
++#if CONFIG_SCAN
++	scan_shown_view(sm, v);
++#endif
+ 	if (!sm->roam_shown || sm->roam.state != ROAM_SURVEY) {
+ 		return;
+ 	}
+@@ -6333,7 +6473,15 @@
+ }
+ #else
+ static inline void roam_cancel(radio_sm_t *sm, uint32_t now_ms) { (void)sm; (void)now_ms; }
+-void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v) { (void)sm; (void)v; }
++void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v)
++{
++#if CONFIG_SCAN
++	scan_shown_view(sm, v);
++#else
++	(void)sm;
++	(void)v;
++#endif
++}
+ #endif
+ 
+ #if CONFIG_APRS_AFSK
+@@ -7965,9 +8113,14 @@
+ 	} else
+ #endif
+ 	if (scan_on(&sm->scan)) {
+-		// On a signal: talk back on it. Still searching: back to the start channel
+-		bool on_signal = sm->scan.phase == SCAN_PH_HOLD || sm->scan.phase == SCAN_PH_RESUME;
+-		scan_stop(sm, !on_signal, now_ms);
++		if (scan_home(sm) && scan_home_tune(sm, now_ms)) {
++			scan_home_talk = true;
++			scan_talked(&sm->scan, now_ms);
++			scan_publish(sm);
++		} else {
++			bool on_signal = sm->scan.phase == SCAN_PH_HOLD || sm->scan.phase == SCAN_PH_RESUME;
++			scan_stop(sm, !on_signal, now_ms);
++		}
+ 	}
+ #endif
+ 	sm->ptt = true;
+@@ -8456,6 +8609,9 @@
+ 	if (sm->board_mode == RADIO_MODE_DMR) {
+ 		dmr_end(sm);	// the modem is free for the hotspot
+ 	}
++#if CONFIG_QCII
++	page_stop();
++#endif
+ 	if (sm->board_mode != RADIO_MODE_DMR) {
+ 		sm->board_mode = RADIO_MODE_DMR;
+ 		board.radio->set_mode(RADIO_MODE_DMR);
+@@ -8550,6 +8706,9 @@
+ 	if (sm->board_mode == RADIO_MODE_DMR) {
+ 		dmr_end(sm);	// the call stack and P25 let go of the modem
+ 	}
++#if CONFIG_QCII
++	page_stop();
++#endif
+ 	if (sm->board_mode != RADIO_MODE_DMR) {
+ 		sm->board_mode = RADIO_MODE_DMR;
+ 		board.radio->set_mode(RADIO_MODE_DMR);
+@@ -8886,6 +9045,11 @@
+ 		}
+ 	}
+ #endif
++#if CONFIG_SCAN
++	if (scan_home(sm)) {
++		pos = sm->scan.origin_pos;
++	}
++#endif
+ 	st->vfo = vfo;
+ 	// Zones moved and not followed yet: the indexes here are the old ones, and the zone write saved the new ones
+ 	// (zone_settle.c). Checked under the settings lock, so a write can't come between
+@@ -9349,6 +9513,9 @@
  	sm->base_squelch = RADIO_SQUELCH_DEFAULT;
  	sm->view.squelch = RADIO_SQUELCH_DEFAULT;
--	settings_to_radio(&st, &sm->set);	// as saved (docs/spec/settings-store.md 3)
-+	settings_to_radio(&st, &sm->set);
+ 	settings_to_radio(&st, &sm->set);	// as saved (docs/spec/settings-store.md 3)
 +#if CONFIG_QCII
 +	page_init(&st);
-+#endif	// as saved (docs/spec/settings-store.md 3)
++#endif
  #if CONFIG_DMR
  	sm->dmr_killed = (st.t3_kill & SETTINGS_T3_KILLED) != 0;	// a kill holds in a build without trunking too
  	sm->view.dmr.killed = sm->dmr_killed;
-@@ -11805,6 +11833,9 @@
- 
- void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
- {
-+#if CONFIG_QCII
-+	page_service(sm, now_ms);
-+#endif
- #if CONFIG_MONITOR_SCAN
- 	if (sm->monitor_session.owns_rx) {
- 		sm->led_now = now_ms;
-@@ -12252,3 +12283,114 @@
- 	satellite_apply_pending(sm, now_ms);
+@@ -10660,8 +10827,14 @@
+ 		vfo_pick = o->vfo && o->pos == sm->vfo_idx ? !sm->vfo_idx : sm->vfo_idx;
+ 	}
  #endif
++	bool from_home = false, rescan = false;
++#if CONFIG_SCAN
++	from_home = scan_home(sm);
++	rescan = from_home && !busy &&
++		 (req->type == RREQ_CH_STEP || req->type == RREQ_ZONE_POS || req->type == RREQ_ZONE);
++#endif
+ 	if (retunes(req->type)) {
+-		scan_stop(sm, dual_running(sm), now_ms);	// dual watch: the change starts from the selected one
++		scan_stop(sm, dual_running(sm) || from_home, now_ms);
+ 	}
+ #if CONFIG_SCAN && CONFIG_DUAL_WATCH
+ 	if (vfo_pick >= 0) {
+@@ -10838,6 +11011,15 @@
+ 			dual_to_selected(sm, now_ms);	// the command belongs to the selected slot on both press and release
+ 		}
+ #endif
++#if CONFIG_SCAN
++		// Background zone scan between signals: monitor is for the selected channel and pauses the scan there
++		if (req->arg == 1 && scan_home_searching(sm)) {
++			if (!scan_home_tune(sm, now_ms)) {
++				scan_stop(sm, true, now_ms);
++			}
++			scan_publish(sm);
++		}
++#endif
+ 		bool toggle = req->type == RREQ_MONITOR_TOGGLE;
+ 		if (!toggle && req->arg == 1) {
+ 			sm->monitor_before_hold = sm->view.monitor;
+@@ -11454,6 +11636,13 @@
+ 	default:
+ 		break;
+ 	}
++#if CONFIG_SCAN
++	if (rescan && !scan_on(&sm->scan) && !sm->view.vfo && sm->view.state != RS_TX) {
++		scan_start(sm, SCAN_ZONE, 0, 0, now_ms);
++	}
++#else
++	(void)rescan;
++#endif
+ 	persist(sm, now_ms);
  }
-+
+ 
+@@ -11603,6 +11792,125 @@
+ 	}
+ }
+ 
 +#if CONFIG_QCII
 +static bool page_audio;
 +static uint32_t page_hz;
@@ -1294,6 +1592,11 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
 +	}
 +}
 +
++static bool page_gates_audio(const radio_sm_t *sm)
++{
++	return page_want(sm) && sm->view.ch.selective && !qcii_hold_open(sm->led_now);
++}
++
 +static bool page_want(const radio_sm_t *sm)
 +{
 +	if (!qcii_active())
@@ -1301,8 +1604,9 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
 +	if (sm->view.ch.mode != RADIO_MODE_FM || sm->view.am || sm->view.bcast || sm->hotspot ||
 +	    BENCH_HELD(sm) || parked(&sm->view.ch))
 +		return false;
-+	if (sm->view.state == RS_TX)
++	if (sm->view.state == RS_TX || sm->standby)
 +		return false;
++	// Scan stays. scan_service lengthens an FM stop and pauses it while a tone is in progress, then holds a match.
 +#if CONFIG_APRS_AFSK
 +	if (sm->aprs_phase != APRS_RF_OFF)
 +		return false;
@@ -1310,16 +1614,17 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
 +	return true;
 +}
 +
-+static bool page_gates_audio(const radio_sm_t *sm)
-+{
-+	return page_want(sm) && sm->view.ch.selective && !qcii_hold_open(sm->led_now);
-+}
-+
 +static void page_alert(radio_sm_t *sm)
 +{
 +#if CONFIG_BEEP
-+	uint8_t level = sm->set.beep_level == 0 ? 50 : sm->set.beep_level;
-+	beep_play(BEEP_PAGE, level, false);
++	uint8_t level = beep_level_now(sm);
++	if (sm->set.beep_level == 0) {
++		level = 50;
++		if (board.radio != NULL && board.radio->volume != NULL && !board.radio->volume_pcm) {
++			level = radio_beep_level(level, sm->volume_sent);
++		}
++	}
++	beep_play(BEEP_PAGE, level, beep_shared_now());
 +#else
 +	(void)sm;
 +#endif
@@ -1355,9 +1660,11 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
 +	if (!want || sm->view.ch.rx_hz != page_hz) {
 +		qcii_reset();
 +		page_hz = sm->view.ch.rx_hz;
-+		if (page_audio && want)
++		if (page_audio && want) {
++			// Another channel (every scan stop): the same tap from now on, nothing of the last channel in it. The
++			// audio source stays started, so the board's speaker routing doesn't switch back and forth at each stop
 +			page_audio = qcii_audio_start();
-+		else if (page_audio) {
++		} else if (page_audio) {
 +			qcii_audio_stop();
 +			page_audio = false;
 +		}
@@ -1381,20 +1688,71 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
 +}
 +#endif
 +
+ #if CONFIG_BATTERY_SAVE
+ static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
+ {
+@@ -11628,6 +11936,11 @@
+ 		return false;	// ... and the ID at the start of a transmission
+ 	}
+ #endif
++#if CONFIG_QCII
++	if (page_want(sm)) {
++		return false;	// a sleeping receiver misses the page
++	}
++#endif
+ #if CONFIG_SCAN
+ 	if (scan_on(&sm->scan)) {
+ 		return false;
+@@ -11829,6 +12142,9 @@
+ 	}
+ 	follow_volume(sm);
+ 	battery_poll(sm, now_ms);
++#if CONFIG_QCII
++	page_service(sm, now_ms);	// before battery saving: a page needs the receiver awake, and early returns still reset it
++#endif
+ #if CONFIG_BEEP
+ 	bool shared = voice_streaming();
+ 	if (sm->beep_due != BEEP_NONE && (int32_t)(now_ms - sm->beep_due_ms) >= 0) {
+@@ -11956,6 +12272,7 @@
+ #if CONFIG_SCAN
+ 	if (scan_on(&sm->scan) && !sm->ptt && sm->view.state != RS_TX && sm->view.state != RS_TX_DENIED && !sm->hotspot) {
+ 		uint32_t steps = sm->scan.steps;
++		scan_home_talk = false;
+ 		scan_service(sm, &st, now_ms);
+ 		if (sm->scan.steps != steps) {
+ 			outputs(sm);
+@@ -11967,6 +12284,9 @@
+ 		scan_talked(&sm->scan, now_ms);	// transmitting: the wait after it starts when it ends
+ 	}
+ #endif
++	else if (scan_home_talk && scan_home(sm) && !sm->hotspot) {
++		scan_talked(&sm->scan, now_ms);
++	}
+ #endif
+ #if CONFIG_VOX
+ 	vox_poll(sm, now_ms);
+@@ -12088,9 +12408,15 @@
+ 	unsigned open_below = threshold + fm_squelch_open_margin(sm, sq);
+ 	unsigned close_below = threshold + RADIO_SQL_HYST_DB;
+ 	bool listening = bcast_listening(sm);
+-	bool opens = (listening || (sm->view.tone_ok && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&
++	bool tone_pass = sm->view.tone_ok;
++#if CONFIG_QCII
++	if (sm->view.ch.mode == RADIO_MODE_FM && qcii_hold_open(now_ms)) {
++		tone_pass = true;	// post-page hold bypasses PL/DCS; carrier squelch still gates audio
++	}
++#endif
++	bool opens = (listening || (tone_pass && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&
+ 		     !parked(&sm->view.ch) && !sm->view.am_unavailable;
+-	bool holds = !sm->view.am_unavailable && (listening || (sm->view.tone_ok && (sq == 0 || st.noise < close_below)));
++	bool holds = !sm->view.am_unavailable && (listening || (tone_pass && (sq == 0 || st.noise < close_below)));
+ 
+ 	if (sm->view.state == RS_IDLE) {
+ 		if (opens) {
 diff -ruN qcii-patch-before/core/settings/settings.c qcii-patch-after/core/settings/settings.c
 --- qcii-patch-before/core/settings/settings.c	2026-12-05 00:49:41.000000000 +0000
-+++ qcii-patch-after/core/settings/settings.c	2026-12-05 00:51:46.368233816 +0000
-@@ -14,6 +14,9 @@
- #include <stddef.h>
- #include <string.h>
- #include "settings/settings.h"
-+#if CONFIG_QCII
-+#include "radio/qcii.h"
-+#endif
- #include "storage/storage.h"
- 
- #define SLOT_SIZE	STORAGE_SLOT_SIZE	// the record format is storage.h's (the foreign region guard knows it)
-@@ -29,7 +32,7 @@
++++ qcii-patch-after/core/settings/settings.c	2026-12-05 00:57:49.891879072 +0000
+@@ -29,7 +29,7 @@
  _Static_assert(sizeof(settings_t) % 4 == 0, "settings_t has tail padding");
  _Static_assert(offsetof(settings_t, dual_b) == SETTINGS_PAGE_BYTES, "page 1 starts at its first field");
  _Static_assert(offsetof(settings_t, ref_trim_ppb) % 2 == 0, "ref_trim_ppb is aligned");
@@ -1403,116 +1761,158 @@ diff -ruN qcii-patch-before/core/settings/settings.c qcii-patch-after/core/setti
  
  static settings_t live;			// under the quick lock
  static settings_t saved;		// what the newest record holds (or the defaults)
-@@ -44,6 +47,13 @@
- void settings_defaults(settings_t *s)
- {
- 	memset(s, 0, sizeof(*s));
-+#if CONFIG_QCII
-+	s->qcii_on = 0;
-+	s->qcii_audio = QCII_AUDIO_ALWAYS;
-+	s->qcii_a_ds = 0;
-+	s->qcii_b_ds = 0;
-+	s->qcii_long_ds = 0;
-+#endif
- 	s->squelch = SETTINGS_UNSET8;
- #if CONFIG_RX_EXT && CONFIG_RX_EXT_ON
- 	s->cp_flags = SETTINGS_CP_RX_EXT | SETTINGS_CP_RX_EXT_SET;
 diff -ruN qcii-patch-before/core/settings/settings.h qcii-patch-after/core/settings/settings.h
 --- qcii-patch-before/core/settings/settings.h	2026-12-05 00:49:42.000000000 +0000
-+++ qcii-patch-after/core/settings/settings.h	2026-12-05 00:53:36.505741269 +0000
-@@ -15,6 +15,10 @@
++++ qcii-patch-after/core/settings/settings.h	2026-12-05 00:57:49.891879072 +0000
+@@ -15,6 +15,7 @@
  
  #include <stdint.h>
  #include <stdbool.h>
-+#include "config.h"
-+#if CONFIG_QCII
 +#include "radio/qcii.h"
-+#endif
  
  #define SETTINGS_LAYOUT		1	// bumped only when a field changes meaning or moves (old records then reset)
  #define SETTINGS_SAVE_DELAY_MS	2000
-@@ -277,6 +281,17 @@
+@@ -277,6 +278,17 @@
  	uint8_t reserved_fm_mdc;
  	uint8_t vfo_dmr_type[2];	// VFO_DMR_TYPE_*; older saves default to the legacy key type
  	int8_t digital_bass_db, digital_treble_db; // previously zero-filled padding
-+#if CONFIG_QCII
 +	// Two-tone receive alert (core/radio/qcii.h), appended so an older record reads it as off.
++	// The radio only listens: nothing here is transmitted. qcii_on 0 = monitor off.
++	// qcii_audio 0 = hear the channel and still alert (QCII_AUDIO_ALWAYS). 1 = stay quiet until a
++	// tone matches, then play the voice (QCII_AUDIO_CALL). Each slot stores the tone frequencies in Hz.
 +	uint8_t qcii_on;
-+	uint8_t qcii_audio;
++	uint8_t qcii_audio;		// also keeps qcii[] on a 2-byte boundary
 +	qcii_slot_t qcii[QCII_SLOTS];
-+	uint8_t qcii_a_ds;
-+	uint8_t qcii_b_ds;
-+	uint8_t qcii_long_ds;
-+	uint8_t qcii_pad;
-+	uint8_t qcii_pad2[2];	// keep settings_t a multiple of 4
-+#endif
++	uint8_t qcii_a_ds;		// Tone A minimum duration in tenths of a second (0 = default)
++	uint8_t qcii_b_ds;		// Tone B minimum duration in tenths of a second (0 = default)
++	uint8_t qcii_long_ds;		// Long tone minimum duration in tenths of a second (0 = default)
++	uint8_t qcii_pad[3];		// 0 (settings_t stays a multiple of 4 with no implicit tail padding)
  } settings_t;
  
  // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
 diff -ruN qcii-patch-before/core/ui/ui_menus.c qcii-patch-after/core/ui/ui_menus.c
 --- qcii-patch-before/core/ui/ui_menus.c	2026-12-05 00:49:42.000000000 +0000
-+++ qcii-patch-after/core/ui/ui_menus.c	2026-12-05 00:59:28.707363684 +0000
-@@ -6,6 +6,7 @@
++++ qcii-patch-after/core/ui/ui_menus.c	2026-12-05 01:04:30.104988316 +0000
+@@ -5,6 +5,7 @@
+ // actions on a station, Contacts, Messages, Recent, Channels, Tools, Settings grouped by intent, the talk target
  // picker, information pages and the one confirmation (factory reset, P7).
  #include <stddef.h>
- #include <string.h>
 +#include <stdio.h>
+ #include <string.h>
  #include "board.h"
  #include "ui_nav.h"
- #include "ui_svc.h"
-@@ -31,6 +32,9 @@
- #endif
- #include "dmr/dmrDataService.h"
+@@ -33,6 +34,7 @@
  #include "config.h"
-+#if CONFIG_QCII
-+#include "radio/qcii.h"
-+#endif
  #include "hal_time.h"
  #include "radio/tones.h"
++#include "radio/qcii.h"
  #include "radio/mic_gain.h"
-@@ -7713,7 +7717,7 @@
+ #include "radio/digital_rx_trim.h"
+ #include "radio/ref_trim.h"
+@@ -2982,6 +2984,7 @@
+        CE_BURST,
+        CE_ANI, CE_ANI_SEND, CE_ANI_ID, CE_ANI_DECODE,	// an FM channel's signaling ID (MDC-1200): its type, when it is sent, the ID, decode
+        CE_CC, CE_TS, CE_CONTACT, CE_LIST, CE_ID, CE_DMO, CE_CRC_DIAG, CE_BEEP, CE_ALIAS1, CE_ALIAS2, CE_TOT, CE_SCAN, CE_ECO,
++       CE_SELECTIVE,
+        CE_DMR_PRIVACY, CE_DMR_KEY, CE_AES, CE_NXDN_SCRAMBLER,
+        CE_ZONES, CE_GO, CE_SHARE, CE_SAVE, CE_SAVE_NEW, CE_COUNT, CE_NONE = 0xFF };
+ 
+@@ -3109,7 +3112,7 @@
+ 	[CE_CRC_DIAG] = CE_FIELD(dmr_crc_diag),
+ 	[CE_BEEP] = CE_FIELD(no_beep), [CE_ALIAS1] = { offsetof(channel_t, alias_tx), 1, CODEPLUG_ALIAS_TS1_TEXT },
+ 	[CE_ALIAS2] = { offsetof(channel_t, alias_tx), 1, CODEPLUG_ALIAS_TS2_TEXT }, [CE_TOT] = CE_FIELD(tot_s),
+-	[CE_SCAN] = CE_FIELD(scan_skip), [CE_ECO] = CE_FIELD(no_eco),
++	[CE_SCAN] = CE_FIELD(scan_skip), [CE_ECO] = CE_FIELD(no_eco), [CE_SELECTIVE] = CE_FIELD(selective),
+ };
+ 
+ #if CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_DSTAR
+@@ -3595,7 +3598,8 @@
+ 		if (r == CE_CRC_DIAG && (!CONFIG_DMR_CRC_DIAG || !dmr || ced_ch.kind != CODEPLUG_KIND_NONE ||
+ 					 !board.dmr || !board.dmr->rx_crc_rejected))
+ 			continue;
+-		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_VOX || r == CE_BURST;
++		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_VOX || r == CE_BURST ||
++			       r == CE_SELECTIVE;
+ 		bool dmr_only = r >= CE_CC && r <= CE_ALIAS2;
+ 		bool tone = r == CE_RX_TONE || r == CE_TX_TONE;
+ 		// P25, NXDN and YSF: no sub-audio tones or width; of the digital rows the talk target and unit ID, P25's
+@@ -3621,6 +3625,8 @@
+ 			continue;
+ 		if (r == CE_MODE && !ced_mode_row())
+ 			continue;
++		if (r == CE_SELECTIVE && (!CONFIG_QCII || am || ced_ch.kind != CODEPLUG_KIND_NONE))
++			continue;
+ 		// The radio core skips the burst on a board with no TX tone, so no row for it there (a host board
+ 		// without a radio keeps the row)
+ 		if (r == CE_BURST && (!CONFIG_FM_TX_TONES || (board.radio != NULL && board.radio->tx_tone == NULL)))
+@@ -3852,6 +3858,7 @@
+ 		TRN(CHAN_LABEL_TALKER_ALIAS_TS1, "Talker alias TS1"),
+ 		TRN(CHAN_LABEL_TALKER_ALIAS_TS2, "Talker alias TS2"), TRN(CHAN_LABEL_TX_TIMEOUT, "TX time-out"),
+ 		TRN(WORD_SCAN, "Scan"), TRN(LABEL_BATTERY_SAVER, "Battery saver"),
++		TRN(CHAN_LABEL_PAGE, "Page"),
+ 		TRN(CHAN_LABEL_DMR_PRIVACY, "Privacy"), TRN(CHAN_LABEL_DMR_KEY, "Key ID"),
+ 		TRN(CHAN_LABEL_AES_KEY, "AES-256 key"), TRN(CHAN_LABEL_NXDN_SCRAMBLER, "NXDN scrambler"), TRN(TITLE_ZONES, "Zones"),
+ 		TRN(CHAN_ROW_TUNE_TO, "Tune to this ch"), TRN(SHARE_ROW_CHANNEL_TO, GLYPH_SHARE " Share channel to..."),
+@@ -4180,6 +4187,9 @@
+ 	case CE_ECO:
+ 		sb_onoff(&b, !ch->no_eco);
+ 		break;
++	case CE_SELECTIVE:
++		sb_str(&b, ch->selective ? TR(CHAN_VALUE_SELECTIVE, "Selective") : TR(CHAN_VALUE_MONITOR, "Monitor"));
++		break;
+ 	case CE_ZONES:
+ 		sb_chinfo_zones(&b, ced_num);
+ 		break;
+@@ -4882,6 +4892,7 @@
+ 	case CE_ALIAS2: c->alias_tx ^= CODEPLUG_ALIAS_TS2_TEXT; break;
+ 	case CE_SCAN: c->scan_skip = !c->scan_skip; break;
+ 	case CE_ECO: c->no_eco = !c->no_eco; break;
++	case CE_SELECTIVE: c->selective = !c->selective; break;
+ 	case CE_NUMBER: ui_toast(TR(CHAN_TOAST_NUMBER_IS_FIXED, "Save as new channel to use another number")); break;
+ #if CONFIG_ZONE_EDIT
+ 	case CE_ZONES: ui_push(SCR_CHZONES, ced_num); break;
+@@ -7713,7 +7724,7 @@
  // Internal tool IDs stay independent of the shortcuts assigned to visible rows.
  enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER,
         T_ZONE_SCAN, T_RX_EXT, T_VFO_SCAN_LOW, T_VFO_SCAN_HIGH, T_TONE_SCAN, T_RSSI_GRAPH, T_MONITOR_SCAN, T_CW,
 -       T_SATELLITE, T_NXDN_CHMAP, T_COUNT };
-+       T_SATELLITE, T_NXDN_CHMAP, T_PAGE, T_COUNT };
++       T_SATELLITE, T_NXDN_CHMAP, T_FIRE_PAGE, T_COUNT };
  
  // Defined with the generic settings groups below; appended to Tools so every existing tool keeps its number
  #if CONFIG_SCAN && CONFIG_UI_SETTINGS
-@@ -7759,6 +7763,8 @@
- #endif
- 	if (i == T_VFO_SCAN_LOW || i == T_VFO_SCAN_HIGH || i == T_ZONE_SCAN)
- 		return false;
-+	if (i == T_PAGE)
+@@ -7733,6 +7744,8 @@
+ 	}
+ 	if (i == T_SATELLITE)
+ 		return CONFIG_SATELLITE_TLE;
++	if (i == T_FIRE_PAGE)
 +		return CONFIG_QCII;
- 	return (i != T_DIAG || CONFIG_DIAG) && (i != T_BATTERY || board_volts() != BOARD_VOLTS_NONE) &&
- 	       (i != T_RX_EXT || (CONFIG_RX_EXT && board.rx_ext_count != 0)) && i != T_ZONE_OFFER;
- }
-@@ -7822,6 +7828,9 @@
+ 	if (i == T_HOTSPOT || i == T_USB_NET || i == T_SFR)
+ 		return false;
+ 	if (i == T_RSSI_GRAPH)
+@@ -7822,6 +7835,9 @@
  #if UI_CHMAP
  		[T_NXDN_CHMAP] = TRN(CHMAP_TITLE, "Trunk table"),
  #endif
 +#if CONFIG_QCII
-+		[T_PAGE] = TRN(TOOLS_ROW_FIRE_PAGE, "Fire page"),
++		[T_FIRE_PAGE] = TRN(TOOLS_ROW_FIRE_PAGE, "Fire page"),
 +#endif
  	};
  	uint16_t i = tools_row(row);
  	if (i >= T_COUNT)
-@@ -7980,6 +7989,9 @@
+@@ -7980,6 +7996,9 @@
  #if CONFIG_SATELLITE_TLE
  	case T_SATELLITE: ui_push(SCR_SATELLITE_PASSES, 0); break;
  #endif
 +#if CONFIG_QCII
-+	case T_PAGE: ui_push(SCR_PAGE, 0); break;
++	case T_FIRE_PAGE: ui_push(SCR_PAGE, 0); break;
 +#endif
  	default: break;
  	}
  }
-@@ -10532,11 +10544,376 @@
+@@ -7990,6 +8009,368 @@
+ 	.count = tools_count, .item = tools_item, .select = tools_select,
  };
- #endif
  
-+
 +// ======================= Fire page (Quick Call II, receive only) =======================
 +
 +#if CONFIG_QCII
@@ -1875,55 +2275,45 @@ diff -ruN qcii-patch-before/core/ui/ui_menus.c qcii-patch-after/core/ui/ui_menus
 +};
 +#endif
 +
-+
- const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
- #if CONFIG_DSTAR
- 	[SCR_DSTAR_RX] = &ui_dstar_received_screen, [SCR_DSTAR_MESSAGE] = &ui_dstar_message_screen,
+ #if CONFIG_MONITOR_SCAN
+ enum { MS_START, MS_BAND, MS_LO, MS_HI, MS_STEP, MS_RSSI, MS_FILTER, MS_CONFIG_COUNT };
+ enum { MS_PAUSE, MS_SKIP, MS_SAVE, MS_STOP, MS_FREQ, MS_SIGNAL, MS_MODE, MS_CC, MS_TS, MS_TG, MS_ID,
+@@ -10573,6 +10954,9 @@
+ 	[SCR_PIN] = &ui_pin_screen,
  #endif
- #if CONFIG_YSF
-+
- 	[SCR_YSF_WX] = &wx_screen,
- #endif
- 	[SCR_HOME] = &home_screen, [SCR_QUICK] = &quick_screen, [SCR_HUB] = &hub_screen,
-@@ -10548,7 +10925,11 @@
- 	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
- 	[SCR_MESSAGE_READ] = &message_read_screen,
- 	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
--	[SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
-+	[SCR_TOOLS] = &tools_screen,
+ 	[SCR_DMR_ID] = &dmr_id_screen, [SCR_SPLASH_PREVIEW] = &splash_preview_screen,
 +#if CONFIG_QCII
 +	[SCR_PAGE] = &page_screen,
 +#endif
-+	[SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
- 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,
- #if CONFIG_DIAG
- 	[SCR_DIAG] = &diag_screen,
+ #if CONFIG_TONE_SCAN
+ 	[SCR_TONE_SCAN] = &tone_scan_screen,
+ #endif
 diff -ruN qcii-patch-before/core/ui/ui_nav.h qcii-patch-after/core/ui/ui_nav.h
 --- qcii-patch-before/core/ui/ui_nav.h	2026-12-05 00:49:41.000000000 +0000
-+++ qcii-patch-after/core/ui/ui_nav.h	2026-12-05 00:52:07.520478525 +0000
-@@ -56,6 +56,9 @@
- #endif
- #if CONFIG_TONE_SCAN
- 	SCR_TONE_SCAN,
++++ qcii-patch-after/core/ui/ui_nav.h	2026-12-05 00:59:00.311434210 +0000
+@@ -46,6 +46,9 @@
+ 	SCR_SATELLITE_PASSES,		// Tools > Satellite: predict and select the next installed-TLE passes
+ 	SCR_SATELLITE,			// selected satellite: live pass details and tracking controls
+ 	SCR_SATELLITE_TEXT,		// one 69-character TLE line
 +#if CONFIG_QCII
-+	SCR_PAGE,			// Tools > Fire page: Quick Call II
++	SCR_PAGE,			// Tools > Fire page: Quick Call II tones to listen for (core/radio/qcii.h)
 +#endif
+ #if CONFIG_BACKLIGHT_TEST
+ 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests
  #endif
- #if CONFIG_RSSI_GRAPH
- 	SCR_RSSI_GRAPH,
 diff -ruN qcii-patch-before/platform/hrc7000/dmr_glue.c qcii-patch-after/platform/hrc7000/dmr_glue.c
 --- qcii-patch-before/platform/hrc7000/dmr_glue.c	2026-12-05 00:49:41.000000000 +0000
-+++ qcii-patch-after/platform/hrc7000/dmr_glue.c	2026-12-05 00:54:19.198437424 +0000
-@@ -16,6 +16,9 @@
- #include <string.h>
- #include "config.h"
- #include "dmr_glue.h"
++++ qcii-patch-after/platform/hrc7000/dmr_glue.c	2026-12-05 00:58:15.635667460 +0000
+@@ -28,6 +28,9 @@
+ #if CONFIG_AIR
+ #include "modem/hrc7000/hrc7000_air.h"
+ #endif
 +#if CONFIG_QCII
 +#include "fm_rx_audio.h"
 +#endif
- 
- #if CONFIG_DMR	// the whole file: DMR only
- #include "platform.h"
+ #include "hal_time.h"
+ #include "FreeRTOS.h"
+ #include "task.h"
 @@ -318,6 +321,9 @@
  	if (task == NULL) {
  		xTaskCreate(dmr_task, "dmr", DMR_TASK_STACK, NULL, DMR_TASK_PRIORITY, &task);
@@ -1936,7 +2326,7 @@ diff -ruN qcii-patch-before/platform/hrc7000/dmr_glue.c qcii-patch-after/platfor
  void hrc_dmr_enter(void)
 diff -ruN qcii-patch-before/platform/hrc7000/fm_rx_audio.c qcii-patch-after/platform/hrc7000/fm_rx_audio.c
 --- qcii-patch-before/platform/hrc7000/fm_rx_audio.c	2026-12-05 00:49:39.000000000 +0000
-+++ qcii-patch-after/platform/hrc7000/fm_rx_audio.c	2026-12-05 00:54:19.178437089 +0000
++++ qcii-patch-after/platform/hrc7000/fm_rx_audio.c	2026-12-05 00:57:59.423793605 +0000
 @@ -1,29 +1,50 @@
  // SPDX-License-Identifier: MIT
  // Copyright (c) 2026 The RadioFoundry Authors
@@ -2161,7 +2551,7 @@ diff -ruN qcii-patch-before/platform/hrc7000/fm_rx_audio.c qcii-patch-after/plat
 +#endif
 diff -ruN qcii-patch-before/platform/hrc7000/fm_rx_audio.h qcii-patch-after/platform/hrc7000/fm_rx_audio.h
 --- qcii-patch-before/platform/hrc7000/fm_rx_audio.h	2026-12-05 00:49:39.000000000 +0000
-+++ qcii-patch-after/platform/hrc7000/fm_rx_audio.h	2026-12-05 00:54:19.178437089 +0000
++++ qcii-patch-after/platform/hrc7000/fm_rx_audio.h	2026-12-05 00:57:59.423793605 +0000
 @@ -1,7 +1,8 @@
  // SPDX-License-Identifier: MIT
  // Copyright (c) 2026 The RadioFoundry Authors
