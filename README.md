@@ -50,7 +50,7 @@ this repository, with the radio turned on normally.
 **What you need**
 
 - [`firmware/open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin`](firmware/open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin).
-  SHA-256 `139392a1900870377892189bd4c649c17a8e264b580710a5fac61c3e3d9608d3`
+  SHA-256 `7f4ca7680265d99c064d27b79068eafa32cfc83817902d6475bf557d5e8320bc`
   (997,124 bytes). Fire page and scan on the DM32-nxdn-p25 base (where DMR
   repeater wake/reply works), with the DMR voice codec from Baofeng stock
   L01.048. See [firmware/README.md](firmware/README.md) and

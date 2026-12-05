@@ -8,7 +8,7 @@ the stock Baofeng DM-32UV DMR CPS, version 1.45
 ([Baofeng_DM-32UV_CPS_v1.45.zip](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip)).
 The firmware updater is under **Tools** in that program. Select this file there.
 
-SHA-256: `139392a1900870377892189bd4c649c17a8e264b580710a5fac61c3e3d9608d3`
+SHA-256: `7f4ca7680265d99c064d27b79068eafa32cfc83817902d6475bf557d5e8320bc`
 
 Size: 997,124 bytes
 
@@ -24,6 +24,7 @@ Included in this image:
 - Zone / VFO scan dwell patches from that tree
 - **Tools > Fire page** two-tone and long-tone receive alert, tone times,
   Selective-call channels, and QCII-aware scan dwell
+- Open25 CPS `Q` protocol for Fire page tones (same as Classic)
 - Absolute TX / split VFO behavior is not in this image (that lived on the
   Classic Open25 overlay only). Use a Classic build below if you need it.
 

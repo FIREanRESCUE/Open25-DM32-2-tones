@@ -6,7 +6,7 @@
 A desktop programmer for a DM-32UV running the firmware in this repository. The
 stock Baofeng CPS speaks a different protocol and cannot read this firmware.
 Use the stock DMR CPS only to write
-[`firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin`](../firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin).
+[`firmware/open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin`](../firmware/open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin).
 That program is
 [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip),
 and the firmware updater is under **Tools**. Flasher v3 does not install that
