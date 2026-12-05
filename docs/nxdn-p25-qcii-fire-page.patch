@@ -1,0 +1,2602 @@
+diff -ruN qcii-patch-before/boards/dm32/radio_dm32.c qcii-patch-after/boards/dm32/radio_dm32.c
+--- qcii-patch-before/boards/dm32/radio_dm32.c	2026-12-05 00:49:42.000000000 +0000
++++ qcii-patch-after/boards/dm32/radio_dm32.c	2026-12-05 00:58:33.611554316 +0000
+@@ -128,6 +128,7 @@
+ static bool rx_audio;		// the squelch is open (the radio's audio hook)
+ static bool asleep;		// the receiver is powered down between listen windows (rx_sleep)
+ static bool aprs_listen;	// APRS takes the HR_C7000's FM audio (aprs_listen_route)
++static bool page_listen;	// Fire page listens for its tones on the same audio (page_listen_route)
+ static bool afsk_tx;		// APRS tones play through the prompt FIFO into the modulator (afsk_tx_route)
+ 
+ // The speaker amplifier is on while any user wants it
+@@ -364,6 +365,26 @@
+ }
+ #endif
+ 
++#if CONFIG_QCII
++// Fire page listens (fm_rx_audio.c's tap): as for APRS, the FD6818's audio stays on the HR_C7000's input with the
++// squelch open. On the analog speaker path it leaves that input, so a page on a Monitor channel, where the speaker
++// plays the channel, never reached the tone decoder. The speaker plays the channel through the codec meanwhile
++static void page_listen_route(bool on)
++{
++	page_listen = on;
++	rx_gate();	// before the source switch, as in audio()
++	uint32_t s = hrc_irq_save();	// dm32_speaker_pcm runs speaker_source from the audio task
++	if (rx_audio) {
++		amp(AMP_RADIO, false);	// the source changes under an open squelch: no click
++	}
++	speaker_source();
++	if (rx_audio) {
++		amp(AMP_RADIO, true);
++	}
++	hrc_irq_restore(s);
++}
++#endif
++
+ #if CONFIG_APRS_AFSK
+ static bool afsk_tx_route(bool on);
+ static void aprs_listen_route(bool on);
+@@ -420,6 +441,9 @@
+ 	hrc_dmr_board_init(&modem, &dmr_board);
+ 	hrc_audio_pcm_attach(&modem, dm32_speaker_pcm);
+ 	hrc_fm_rx_attach(&modem);
++#if CONFIG_QCII
++	hrc_fm_rx_listen(page_listen_route);
++#endif
+ #if CONFIG_APRS_AFSK
+ 	hrc_afsk_attach(&modem, &afsk_board);
+ #endif
+@@ -802,15 +826,15 @@
+ // HR_C7000's ADC, so DMR receive finds no sync while it is high. PTB14 is driven as its complement, as on the other
+ // FD6818 board; during a transmission the TX path owns PTB14 (the microphone route).
+ //
+-// While APRS listens the HR_C7000 must hear the FD6818 all the time (its FM receive audio is what the demodulator
+-// gets, squelch open or not), so PTB15 stays 0 and an open squelch plays FM through the HR_C7000's own FM playback
+-// (AUDIO_CONTROL b6) and the codec instead
++// While APRS or Fire page listens the HR_C7000 must hear the FD6818 all the time (its FM receive audio is what the
++// demodulator and the tone decoder get, squelch open or not), so PTB15 stays 0 and an open squelch plays FM through
++// the HR_C7000's own FM playback (AUDIO_CONTROL b6) and the codec instead
+ #if CONFIG_VOX && CONFIG_DMR
+ uint8_t dm32_vox_level(void)
+ {
+ 	// While listening for VOX the codec needs the physical microphone, even before the first PTT.
+ 	// FM TX, received audio and the APRS demodulator own their respective routes.
+-	if (!transmitting && (mode != RADIO_MODE_FM || rx_audio || aprs_listen || pcm_on))
++	if (!transmitting && (mode != RADIO_MODE_FM || rx_audio || aprs_listen || page_listen || pcm_on))
+ 		return 0;
+ 	if (!transmitting)
+ 		hrc_pin_write(PIN_MIC_PATH, false);
+@@ -822,13 +846,14 @@
+ {
+ 	// The FD6818's output is squelched noise while the squelch is closed: the speaker listens to it only while it is open
+ 	bool fm_open = mode == RADIO_MODE_FM && !transmitting && !pcm_on && rx_audio;
+-	bool analog = fm_open && !aprs_listen;
++	bool listen = aprs_listen || page_listen;
++	bool analog = fm_open && !listen;
+ 	hrc_pin_write(PIN_SPK_SOURCE, analog);
+ 	if (!transmitting) {
+ 		hrc_pin_write(PIN_MIC_PATH, !analog);
+ 	}
+ 	if (mode == RADIO_MODE_FM && !transmitting) {
+-		bool play = fm_open && aprs_listen;
++		bool play = fm_open && listen;
+ 		uint32_t s = hrc_irq_save();	// the AUDIO_CONTROL shadow is shared with the audio task
+ 		hrc7000_audio_bits(&modem, play ? C7_AUDIO_FM_PLAY : 0, play ? 0 : C7_AUDIO_FM_PLAY);
+ 		hrc_irq_restore(s);
+@@ -866,7 +891,7 @@
+ static void rx_gate(void)
+ {
+ 	if (rf_b && mode == RADIO_MODE_FM) {
+-		bool open = !transmitting && (rx_audio || aprs_listen);
++		bool open = !transmitting && (rx_audio || aprs_listen || page_listen);
+ 		fd6818_write(&fd, FD_REG_RX_GATE, open ? FD_RX_GATE_OPEN : FD_RX_GATE_CLOSED);
+ 	}
+ }
+diff -ruN qcii-patch-before/config/features.mk qcii-patch-after/config/features.mk
+--- qcii-patch-before/config/features.mk	2026-12-05 00:49:41.000000000 +0000
++++ qcii-patch-after/config/features.mk	2026-12-05 00:52:53.000000000 +0000
+@@ -17,6 +17,9 @@
+ 
+ # analog FM receive and transmit
+ CONFIG_FM ?= y
++# Motorola Quick Call II receive alert: two-tone and long tone on the FM channel, a local beep and the speaker
++# opened for the voice that follows. Needs FM. The radio does not transmit paging tones (core/radio/qcii.c).
++CONFIG_QCII ?= $(CONFIG_FM)
+ # CTCSS / DCS encode and decode (needs FM)
+ CONFIG_SUBTONE ?= $(CONFIG_FM)
+ # Receive-only CTCSS and DCS candidate search, on boards with a configurable RX tone detector.
+@@ -370,7 +373,7 @@
+ CONFIG_GPS_UTM ?= $(CONFIG_GPS_SKY)
+ 
+ 
+-FEATURES := USB_SERIAL_REQUEST FM SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
++FEATURES := USB_SERIAL_REQUEST FM QCII SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
+ 	USB HOSTLINK USB_NETWORK NET_PPP HOTSPOT HOTSPOT_SPLIT DEBUGLINK CPS_OPENFW CPS_FAST VFO VFO_FM VFO_DMR DIAG BACKLIGHT_TEST FONT_XL FONT_AA FONT_BIG LANG_ES LANG_IT LANG_FR LANG_ZH LANG_DEFAULT_ES LANG_DEFAULT_IT LANG_DEFAULT_FR LANG_DEFAULT_ZH UI_COLOR UI_SETTINGS STARTUP_PIN SCAN DUAL_WATCH BEEP DIGITAL_RX_TRIM FM_TX_TONES DTMF \
+ 	RX_EXT RX_EXT_ON AIR_AES VOX REF_TRIM BATTERY_SAVE VIBRATE GPS AUDIO_PROBE STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN CRASH_REPORT WATCHDOG FAULT_TRACE AM_RX BCAST_FM SPLASH_IMAGE APRS APRS_AFSK APRS_DMR APRS_RX APRS_IGATE GPS_SKY GPS_UTM KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT VOLUME_BAR P25 P25_TRUNK P25_DES NXDN NXDN_SCRAMBLER YSF M17 DSTAR AIR_RAW UI_KAWAII MDC1200
+ 
+@@ -434,6 +437,11 @@
+     $(error CONFIG_CW=y needs CONFIG_BEEP=y)
+   endif
+ endif
++ifneq ($(call feature_on,QCII),)
++  ifeq ($(call feature_on,FM),)
++    $(error CONFIG_QCII=y needs CONFIG_FM=y)
++  endif
++endif
+ ifneq ($(call feature_on,SUBTONE),)
+   ifeq ($(call feature_on,FM),)
+     $(error CONFIG_SUBTONE=y needs CONFIG_FM=y)
+diff -ruN qcii-patch-before/core/codeplug/codeplug.c qcii-patch-after/core/codeplug/codeplug.c
+--- qcii-patch-before/core/codeplug/codeplug.c	2026-12-05 00:49:41.000000000 +0000
++++ qcii-patch-after/core/codeplug/codeplug.c	2026-12-05 00:51:46.000000000 +0000
+@@ -78,6 +78,7 @@
+ #define FLAG4_ZONE_SKIP	0x20u	// zone scan skip
+ #define FLAG4_RX_ONLY	0x04u
+ #define FLAG4_25K	0x02u
++#define FLAG4_SELECTIVE	0x08u	// selective call (Fire page)
+ #define LFLAG1_ID	0x80u	// per-channel DMR ID present (FM: the signaling ID, when CH_DMR_ID has ANI_MARK)
+ // An FM channel's signaling ID in the first DMR ID byte (7.3.3.2): bit 7 marks it (no DMR ID is that large), bits
+ // 6-4 are the CODEPLUG_ANI_* options, bits 3-0 the type; the ID is the two bytes after it
+@@ -742,6 +743,7 @@
+ 	out->tot_s = (uint16_t)(r[CH_TOT] * 15u);
+ 	out->scan_skip = (r[CH_FLAG4] & FLAG4_ZONE_SKIP) != 0;
+ 	out->vox = (r[CH_FLAG4] & FLAG4_VOX) != 0;
++	out->selective = (r[CH_FLAG4] & FLAG4_SELECTIVE) != 0;
+ 	out->no_beep = (r[CH_LFLAG1] & LFLAG1_NO_BEEP) != 0;
+ 	out->no_eco = (r[CH_LFLAG1] & LFLAG1_NO_ECO) != 0;
+ 	out->roam = (r[CH_LFLAG1] & LFLAG1_ROAM) != 0;
+@@ -794,9 +796,10 @@
+ 	r[CH_SQUELCH] = ch->squelch <= CODEPLUG_SQUELCH_OPEN ? ch->squelch : 10u;
+ 	put16(&r[CH_RX_TONE], tone_word(&ch->rx_tone));
+ 	put16(&r[CH_TX_TONE], tone_word(&ch->tx_tone));
+-	r[CH_FLAG4] = (uint8_t)((r[CH_FLAG4] & ~(FLAG4_VOX | FLAG4_ZONE_SKIP | FLAG4_RX_ONLY | FLAG4_25K)) |
++	r[CH_FLAG4] = (uint8_t)((r[CH_FLAG4] & ~(FLAG4_VOX | FLAG4_ZONE_SKIP | FLAG4_RX_ONLY | FLAG4_25K | FLAG4_SELECTIVE)) |
+ 				(ch->vox ? FLAG4_VOX : 0) | (ch->scan_skip ? FLAG4_ZONE_SKIP : 0) |
+-				(ch->rx_only ? FLAG4_RX_ONLY : 0) | (ch->bw == RADIO_BW_25K ? FLAG4_25K : 0));
++				(ch->rx_only ? FLAG4_RX_ONLY : 0) | (ch->bw == RADIO_BW_25K ? FLAG4_25K : 0) |
++				(ch->selective ? FLAG4_SELECTIVE : 0));
+ 	r[CH_FLAG2] = (uint8_t)((r[CH_FLAG2] & ~FLAG2_TS2) | (ch->timeslot == 2 ? FLAG2_TS2 : 0));
+ 	r[CH_CC] = ch->color_code & 0x0Fu;
+ 	put16(&r[CH_CONTACT], ch->contact);
+diff -ruN qcii-patch-before/core/codeplug/codeplug.h qcii-patch-after/core/codeplug/codeplug.h
+--- qcii-patch-before/core/codeplug/codeplug.h	2026-12-05 00:49:41.000000000 +0000
++++ qcii-patch-after/core/codeplug/codeplug.h	2026-12-05 00:51:46.000000000 +0000
+@@ -48,6 +48,9 @@
+ 	bool accept_bad_crc;
+ 	uint8_t dmr_crc_diag;	// CP_CRC_* on a saved conventional DMR channel
+ 	bool tone_burst;	// FM: the 1750 Hz access burst at each PTT key-up (repeaters that need it)
++	// FM fire page (qcii). Clear = monitor: hear the channel and still alert. Set = selective call: stay quiet
++	// until a programmed tone matches, then play the voice. Stored in flag4 bit 3, which this layout left unused.
++	bool selective;
+ 	// SFR (docs/spec/sfr.md 4): flag 1 bit 1 and the two SFR bytes as stored, for sfrChannelDecode(); read only
+ 	// (the encoder keeps them as read), all 0 when the channel has none
+ 	uint8_t sfr_flag1;
+diff -ruN qcii-patch-before/core/config.h qcii-patch-after/core/config.h
+--- qcii-patch-before/core/config.h	2026-12-05 00:49:41.000000000 +0000
++++ qcii-patch-after/core/config.h	2026-12-05 00:52:53.000000000 +0000
+@@ -10,6 +10,10 @@
+ #ifndef CONFIG_FM
+ #define CONFIG_FM			1
+ #endif
++// Quick Call II two-tone and long-tone receive alert (core/radio/qcii.c). Needs FM. Receive only.
++#ifndef CONFIG_QCII
++#define CONFIG_QCII			CONFIG_FM
++#endif
+ #ifndef CONFIG_SUBTONE
+ #define CONFIG_SUBTONE			1
+ #endif
+@@ -589,7 +593,7 @@
+ #if (CONFIG_VFO_FM && !(CONFIG_VFO && CONFIG_FM)) || (CONFIG_VFO_DMR && !(CONFIG_VFO && CONFIG_DMR))
+ #error "a VFO kind is on without CONFIG_VFO or its mode"
+ #endif
+-#if (CONFIG_FM_TX_TONES || CONFIG_DTMF || CONFIG_VOX || CONFIG_BATTERY_SAVE || CONFIG_AM_RX) && !CONFIG_FM
++#if (CONFIG_FM_TX_TONES || CONFIG_DTMF || CONFIG_VOX || CONFIG_BATTERY_SAVE || CONFIG_AM_RX || CONFIG_QCII) && !CONFIG_FM
+ #error "an FM feature is on without CONFIG_FM"
+ #endif
+ #if CONFIG_AUDIO_PROBE && !(CONFIG_DEBUGLINK && CONFIG_DMR)
+diff -ruN qcii-patch-before/core/cps/cps_openfw.c qcii-patch-after/core/cps/cps_openfw.c
+--- qcii-patch-before/core/cps/cps_openfw.c	2026-12-05 00:49:39.000000000 +0000
++++ qcii-patch-after/core/cps/cps_openfw.c	2026-12-05 01:01:37.599630974 +0000
+@@ -8,6 +8,9 @@
+ #include "board.h"
+ #include "codeplug/codeplug.h"
+ #include "codeplug/codeplug_kv.h"
++#if CONFIG_QCII
++#include "radio/qcii.h"
++#endif
+ #include "settings/settings.h"
+ #include "settings/settings_pin.h"
+ #include "storage/storage.h"
+@@ -475,6 +478,44 @@
+ 	}
+ }
+ 
++#if CONFIG_QCII
++// Fire-page tones (qcii.h). Q R reads them. Q W writes them into settings and the live decoder.
++// The Baofeng CPS does not speak this; Open25 CPS does. Other tools never send Q.
++static void cmd_page(size_t n)
++{
++	uint8_t on = 0, audio = 0;
++	qcii_slot_t slots[QCII_SLOTS];
++
++	if (req[1] == 'R') {
++		uint8_t reply[3 + sizeof slots];
++		qcii_program_get(&on, &audio, slots);
++		reply[0] = 'Q';
++		reply[1] = on ? 1u : 0u;
++		reply[2] = audio == QCII_AUDIO_CALL ? 1u : 0u;
++		memcpy(reply + 3, slots, sizeof slots);
++		send(reply, sizeof reply);
++		return;
++	}
++	if (req[1] == 'W' && n >= 4u + sizeof slots) {
++		settings_t *st;
++		uint8_t seq;
++		memcpy(slots, &req[4], sizeof slots);
++		qcii_program_set(req[2] ? 1u : 0u, req[3] ? QCII_AUDIO_CALL : QCII_AUDIO_ALWAYS, slots);
++		seq = qcii_program_capture(&on, &audio, slots);
++		st = settings_begin();
++		st->qcii_on = on;
++		st->qcii_audio = audio;
++		memcpy(st->qcii, slots, sizeof st->qcii);
++		settings_end(last_rx_ms);
++		settings_flush();
++		qcii_program_stored(seq);
++		ack();
++		return;
++	}
++	refuse();
++}
++#endif
++
+ // --- C: control. Every reply is '-' ("done") ---
+ 
+ static void cmd_control(void)
+@@ -547,6 +588,16 @@
+ 		default:
+ 			return 2;
+ 		}
++#if CONFIG_QCII
++	case 'Q':
++		if (req_len < 2) {
++			return 0;
++		}
++		if (req[1] == 'W') {
++			return 4 + (int)(sizeof(qcii_slot_t) * QCII_SLOTS);
++		}
++		return 2;
++#endif
+ 	case 'C':
+ 		if (req_len < 2) {
+ 			return 0;
+@@ -597,6 +648,11 @@
+ 	case 'C':
+ 		cmd_control();
+ 		break;
++#if CONFIG_QCII
++	case 'Q':
++		cmd_page(n);
++		break;
++#endif
+ 	case 'D': {
+ 		uint8_t r[3] = { 'D', n > 1 ? req[1] : 0, 0 };	// "failed": no data service on this radio yet
+ 		send(r, sizeof(r));
+@@ -612,7 +668,11 @@
+ // burst of noise bytes (0xFC, 0xFE) between requests; answered '-', it was read as the reply to the next request
+ static bool junk(uint8_t b)
+ {
+-	return b != 'R' && b != 'W' && b != 'X' && b != 'C' && b != 'D';
++	return b != 'R' && b != 'W' && b != 'X' && b != 'C' && b != 'D'
++#if CONFIG_QCII
++		&& b != 'Q'
++#endif
++		;
+ }
+ 
+ // Take complete requests off the front of the buffer, dropping noise in front of one (counted, never answered). After
+diff -ruN qcii-patch-before/core/radio/beep.c qcii-patch-after/core/radio/beep.c
+--- qcii-patch-before/core/radio/beep.c	2026-12-05 00:49:40.000000000 +0000
++++ qcii-patch-after/core/radio/beep.c	2026-12-05 00:58:44.579498297 +0000
+@@ -50,6 +50,8 @@
+ static const beep_seg_t p_call_alert[] = { { 1600, 130 }, { 0, 80 }, { 1600, 130 } };
+ // Two rising notes: back on the trunked system
+ static const beep_seg_t p_system_back[] = { { 1000, 60 }, { 0, 60 }, { 1400, 60 } };
++// Three high beeps, unlike the emergency warble or the message chime: a Quick Call II page
++static const beep_seg_t p_page[] = { { 1760, 140 }, { 0, 70 }, { 1760, 140 }, { 0, 70 }, { 1760, 140 }, { 0, 70 } };
+ // The speaker test (tests/hil/test_speaker.py): silence with the route up (a pop or a click there is the route's, not
+ // the sweep's), the sweep, a short tail
+ static const beep_seg_t p_sweep[] = { { 0, 400 }, { BEEP_HZ_SWEEP, 4000 }, { 0, 200 } };
+@@ -78,6 +80,7 @@
+ 	[BEEP_SYSTEM_BACK] = PAT(p_system_back),
+ 	[BEEP_CALL_ALERT] = PAT(p_call_alert),
+ 	[BEEP_TX_PERMIT_DV] = PAT(p_permit_dv),
++	[BEEP_PAGE] = PAT(p_page),
+ };
+ 
+ // One period of a sine, Q15
+diff -ruN qcii-patch-before/core/radio/beep.h qcii-patch-after/core/radio/beep.h
+--- qcii-patch-before/core/radio/beep.h	2026-12-05 00:49:40.000000000 +0000
++++ qcii-patch-after/core/radio/beep.h	2026-12-05 00:58:44.579498297 +0000
+@@ -36,6 +36,7 @@
+ 	BEEP_TX_PERMIT_DV,	// P25 / NXDN: talk now, played before keying (Motorola ASTRO 25 style)
+ 	BEEP_CALL_ALERT,	// incoming DMR call alert
+ 	BEEP_DMR_ROGER,		// local PTT release confirmation
++	BEEP_PAGE,		// Quick Call II page heard (core/radio/qcii.h): a local alert, not a transmitted tone
+ 	BEEP_COUNT
+ } beep_t;
+ 
+diff -ruN qcii-patch-before/core/radio/qcii.c qcii-patch-after/core/radio/qcii.c
+--- qcii-patch-before/core/radio/qcii.c	1970-01-01 00:00:00.000000000 +0000
++++ qcii-patch-after/core/radio/qcii.c	2026-12-05 00:51:21.499984350 +0000
+@@ -0,0 +1,725 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Open25-DM32 Contributors
++// Two-tone and long-tone receiver (qcii.h). Receive only: this never generates a page.
++#include "radio/qcii.h"
++#include <stdio.h>
++#include <string.h>
++
++#define QCII_FS			8000
++#define QCII_N			1024
++#define QCII_A_BLOCKS		6	/* default 0.8 s (768 ms) of the 1.0 s first tone */
++#define QCII_GAP_BLOCKS		2	/* at most 256 ms between the tones; Quick Call II has none */
++#define QCII_B_BLOCKS		12	/* default 1.5 s (1536 ms) of the 3.0 s second tone */
++#define QCII_LONG_BLOCKS	47	/* default 6.0 s (6016 ms) of the 8.0 s long tone */
++#define QCII_REARM_BLOCKS	8	/* about 1 s of something else, then another page can match */
++#define QCII_HOLD_MS		45000u
++#define QCII_ALERT_MS		20000u
++/* A tone within 1% of a code stays well above 0.60 (power*2 / (energy*N)) even with CTCSS bleed and
++ * FM discriminator noise. A neighbor 8 Hz away stays under 0.25 and two equal tones at once near 0.50,
++ * so 0.60 keeps real pages while still rejecting simultaneous tones and noise. When two armed tones are
++ * both close, the louder one has to lead by about a tenth or the block is neither. */
++#define QCII_RATIO_NUM		60
++#define QCII_RATIO_DEN		100
++#define QCII_LEAD_NUM		11
++#define QCII_LEAD_DEN		10
++#define QCII_ENERGY_FLOOR	(1600 * QCII_N)	/* RMS about 40 after the sample shift, else silence */
++/* Resonators for one typed frequency, from 0.99*f to 1.01*f. A 1024-point resonator stays above
++ * the threshold for about 2.5 Hz either side, so the runs stay under about 3 Hz apart. */
++#define QCII_DET_MAX		(QCII_SLOTS * 2)
++#define QCII_BINS_MAX		28
++
++enum { ST_IDLE, ST_A, ST_GAP, ST_B, ST_LONG, ST_HOLD };
++
++typedef struct {
++	uint16_t hz;
++	uint16_t c0, cn;
++} det_t;
++
++typedef struct {
++	uint8_t kind;
++	uint8_t state, run, miss;
++	uint16_t a, b;
++} slot_rt_t;
++
++static slot_rt_t rt[QCII_SLOTS];
++static uint8_t monitor_on;
++static uint8_t audio_mode;
++static uint32_t tick_ms;
++static uint8_t a_blocks = QCII_A_BLOCKS;
++static uint8_t b_blocks = QCII_B_BLOCKS;
++static uint8_t long_blocks = QCII_LONG_BLOCKS;
++static qcii_times_t run_times = { QCII_A_DS_DEF, QCII_B_DS_DEF, QCII_LONG_DS_DEF };
++static uint8_t det_n;
++static det_t det[QCII_DET_MAX];
++static int16_t coeff_tab[QCII_DET_MAX * QCII_BINS_MAX];
++static uint16_t coeff_n;
++static int16_t acc[QCII_N];
++static unsigned acc_n;
++static uint32_t hold_ms;
++static volatile uint32_t alert_seq;
++static volatile uint8_t alert_kind;
++static volatile uint16_t alert_a, alert_b;
++static volatile uint32_t alert_ms;
++
++static qcii_slot_t edit_slots[QCII_SLOTS];
++static qcii_times_t edit_times = { QCII_A_DS_DEF, QCII_B_DS_DEF, QCII_LONG_DS_DEF };
++static uint8_t edit_on;
++static uint8_t edit_audio;
++static volatile uint8_t edit_seq;
++static volatile uint8_t edit_dirty;
++static volatile uint8_t edit_pending;
++
++static bool (*audio_start)(void);
++static void (*audio_stop)(void);
++static uint16_t (*audio_read)(int16_t *, uint16_t);
++
++_Static_assert(sizeof(qcii_slot_t) == 6, "qcii slot size");
++
++static bool hz_ok(uint16_t hz)
++{
++	return hz >= QCII_HZ_MIN && hz <= QCII_HZ_MAX;
++}
++
++/* round(32768 * cos(2*pi*mhz/1000/8000)), the Q14 Goertzel coefficient. Integer series, no libm.
++ * Checked against that rounding from 250 Hz to 3500 Hz: the result is off by at most 1. */
++static int16_t coeff_mhz(uint32_t mhz)
++{
++	int sign = 1;
++	int64_t x, x2, t, c, q;
++
++	if (mhz > 2000000u) {
++		mhz = 4000000u - mhz;
++		sign = -1;
++	}
++	x = (2LL * 52707179LL * (int64_t)mhz) / 8000000LL;
++	x2 = (x * x) >> 24;
++	t = (int64_t)1 << 24;
++	c = t;
++	t = (t * x2) >> 24; t /= 2;   c -= t;
++	t = (t * x2) >> 24; t /= 12;  c += t;
++	t = (t * x2) >> 24; t /= 30;  c -= t;
++	t = (t * x2) >> 24; t /= 56;  c += t;
++	t = (t * x2) >> 24; t /= 90;  c -= t;
++	t = (t * x2) >> 24; t /= 132; c += t;
++	t = (t * x2) >> 24; t /= 182; c -= t;
++	q = sign < 0 ? -c : c;
++	if (q >= 0)
++		q = (q + 256) >> 9;
++	else {
++		int64_t n = -q;
++		q = -((n + 256) >> 9);
++	}
++	if (q > 32767)
++		q = 32767;
++	if (q < -32768)
++		q = -32768;
++	return (int16_t)q;
++}
++
++static void add_det(uint16_t hz)
++{
++	uint32_t lo, hi, span, points, i;
++	uint8_t k;
++
++	if (!hz_ok(hz))
++		return;
++	for (k = 0; k < det_n; k++) {
++		if (det[k].hz == hz)
++			return;
++	}
++	if (det_n >= QCII_DET_MAX)
++		return;
++	lo = (uint32_t)hz * 990u;
++	hi = (uint32_t)hz * 1010u;
++	span = hi - lo;
++	points = span / 3000u + 1u;
++	if ((span % 3000u) != 0u)
++		points++;
++	if (points < 3u)
++		points = 3u;
++	if (points > QCII_BINS_MAX)
++		points = QCII_BINS_MAX;
++	if ((uint32_t)coeff_n + points > (uint32_t)(sizeof coeff_tab / sizeof coeff_tab[0]))
++		return;
++	det[det_n].hz = hz;
++	det[det_n].c0 = coeff_n;
++	for (i = 0; i < points; i++) {
++		uint32_t mhz = lo + (uint32_t)(((uint64_t)span * i) / (points - 1u));
++		coeff_tab[coeff_n++] = coeff_mhz(mhz);
++	}
++	det[det_n].cn = coeff_n;
++	det_n++;
++}
++
++static uint8_t effective_kind(const qcii_slot_t *s)
++{
++	if (s->kind != QCII_TWO && s->kind != QCII_LONG)
++		return QCII_OFF;
++	if (!hz_ok(s->a_hz))
++		return QCII_OFF;
++	if (s->kind == QCII_TWO && (!hz_ok(s->b_hz) || s->a_hz == s->b_hz))
++		return s->a_hz == s->b_hz ? QCII_LONG : QCII_OFF;
++	return s->kind;
++}
++
++static void clamp_slot(qcii_slot_t *s)
++{
++	if (s->kind > QCII_LONG)
++		s->kind = QCII_OFF;
++	if (s->a_hz != 0 && !hz_ok(s->a_hz))
++		s->a_hz = 0;
++	if (s->b_hz != 0 && !hz_ok(s->b_hz))
++		s->b_hz = 0;
++}
++
++static void clear_decode(void)
++{
++	uint8_t i;
++	for (i = 0; i < QCII_SLOTS; i++) {
++		rt[i].state = ST_IDLE;
++		rt[i].run = 0;
++		rt[i].miss = 0;
++	}
++	acc_n = 0;
++}
++
++void qcii_reset(void)
++{
++	clear_decode();
++	hold_ms = 0;
++}
++
++void qcii_hz_text(uint16_t hz, char *buf, size_t n)
++{
++	if (buf == NULL || n == 0)
++		return;
++	if (!hz_ok(hz)) {
++		buf[0] = 0;
++		return;
++	}
++	snprintf(buf, n, "%u", (unsigned)hz);
++}
++
++static void configure(bool on, const qcii_slot_t *slots, uint8_t n)
++{
++	qcii_slot_t tmp[QCII_SLOTS];
++	uint8_t i;
++
++	memset(tmp, 0, sizeof tmp);
++	if (slots != NULL) {
++		if (n > QCII_SLOTS)
++			n = QCII_SLOTS;
++		memcpy(tmp, slots, (size_t)n * sizeof tmp[0]);
++	}
++	monitor_on = on ? 1u : 0u;
++	det_n = 0;
++	coeff_n = 0;
++	for (i = 0; i < QCII_SLOTS; i++) {
++		uint8_t kind = monitor_on ? effective_kind(&tmp[i]) : QCII_OFF;
++		rt[i].kind = kind;
++		rt[i].a = tmp[i].a_hz;
++		rt[i].b = tmp[i].b_hz;
++		rt[i].state = ST_IDLE;
++		rt[i].run = rt[i].miss = 0;
++		if (kind == QCII_OFF)
++			continue;
++		add_det(tmp[i].a_hz);
++		if (kind == QCII_TWO)
++			add_det(tmp[i].b_hz);
++	}
++	acc_n = 0;
++}
++
++static uint8_t clamp_ds(uint8_t v, uint8_t lo, uint8_t hi, uint8_t def)
++{
++	if (v == 0)
++		return def;
++	if (v < lo)
++		return lo;
++	if (v > hi)
++		return hi;
++	return v;
++}
++
++static qcii_times_t norm_times(const qcii_times_t *t)
++{
++	qcii_times_t r;
++	if (t == NULL) {
++		r.a_ds = QCII_A_DS_DEF;
++		r.b_ds = QCII_B_DS_DEF;
++		r.long_ds = QCII_LONG_DS_DEF;
++		return r;
++	}
++	r.a_ds = clamp_ds(t->a_ds, QCII_A_DS_MIN, QCII_A_DS_MAX, QCII_A_DS_DEF);
++	r.b_ds = clamp_ds(t->b_ds, QCII_B_DS_MIN, QCII_B_DS_MAX, QCII_B_DS_DEF);
++	r.long_ds = clamp_ds(t->long_ds, QCII_LONG_DS_MIN, QCII_LONG_DS_MAX, QCII_LONG_DS_DEF);
++	return r;
++}
++
++static uint8_t ds_to_blocks(uint8_t ds)
++{
++	uint32_t b = ((uint32_t)ds * 100u + 64u) / 128u;
++	if (b < 2u)
++		b = 2u;
++	if (b > 250u)
++		b = 250u;
++	return (uint8_t)b;
++}
++
++static void apply_times(const qcii_times_t *times)
++{
++	run_times = norm_times(times);
++	a_blocks = ds_to_blocks(run_times.a_ds);
++	b_blocks = ds_to_blocks(run_times.b_ds);
++	long_blocks = ds_to_blocks(run_times.long_ds);
++}
++
++void qcii_set_slots(bool on, const qcii_slot_t *slots, uint8_t n)
++{
++	configure(on, slots, n);
++}
++
++void qcii_set_times(const qcii_times_t *times)
++{
++	apply_times(times);
++}
++
++void qcii_get_times(qcii_times_t *out)
++{
++	if (out != NULL)
++		*out = run_times;
++}
++
++bool qcii_active(void)
++{
++	uint8_t i;
++	if (!monitor_on)
++		return false;
++	for (i = 0; i < QCII_SLOTS; i++) {
++		if (rt[i].kind != QCII_OFF)
++			return true;
++	}
++	return false;
++}
++
++bool qcii_calls_only(void)
++{
++	return audio_mode == QCII_AUDIO_CALL;
++}
++
++void qcii_note_time(uint32_t now_ms)
++{
++	tick_ms = now_ms;
++}
++
++bool qcii_quiet(bool selective)
++{
++	return selective && qcii_active() && !qcii_hold_open(tick_ms);
++}
++
++bool qcii_busy(void)
++{
++	uint8_t i;
++	if (!monitor_on)
++		return false;
++	for (i = 0; i < QCII_SLOTS; i++) {
++		uint8_t st = rt[i].state;
++		if (st == ST_A || st == ST_GAP || st == ST_B || st == ST_LONG)
++			return true;
++	}
++	return false;
++}
++
++static void publish(uint8_t kind, uint16_t a, uint16_t b, uint32_t now)
++{
++	alert_seq++;
++	alert_kind = kind;
++	alert_a = a;
++	alert_b = b;
++	alert_ms = now == 0 ? 1u : now;
++	hold_ms = alert_ms;
++	alert_seq++;
++}
++
++bool qcii_hold_open(uint32_t now_ms)
++{
++	uint32_t t = hold_ms;
++	return t != 0 && (uint32_t)(now_ms - t) < QCII_HOLD_MS;
++}
++
++bool qcii_alert_get(qcii_alert_t *out, uint32_t now_ms)
++{
++	uint32_t s1, s2 = 0, ms = 0;
++	uint8_t kind = 0;
++	uint16_t a = 0, b = 0;
++
++	if (out == NULL)
++		return false;
++	do {
++		s1 = alert_seq;
++		if (s1 & 1u)
++			continue;
++		kind = alert_kind;
++		a = alert_a;
++		b = alert_b;
++		ms = alert_ms;
++		s2 = alert_seq;
++	} while (s1 != s2);
++	if (s1 == 0 || ms == 0 || (uint32_t)(now_ms - ms) >= QCII_ALERT_MS)
++		return false;
++	out->kind = kind;
++	out->a_hz = a;
++	out->b_hz = b;
++	return true;
++}
++
++static int64_t goertzel(const int16_t *x, int32_t coeff)
++{
++	int64_t s1 = 0, s2 = 0;
++	unsigned i;
++
++	for (i = 0; i < QCII_N; i++) {
++		int64_t s0 = (int64_t)(x[i] >> 4) + (coeff * s1) / 16384 - s2;
++		s2 = s1;
++		s1 = s0;
++	}
++	{
++		int64_t power = s1 * s1 + s2 * s2 - ((coeff * s1) / 16384) * s2;
++		return power > 0 ? power : 0;
++	}
++}
++
++static int64_t tone_power(const int16_t *x, uint8_t index)
++{
++	int64_t best = 0;
++	uint16_t k;
++	for (k = det[index].c0; k < det[index].cn; k++) {
++		int64_t p = goertzel(x, coeff_tab[k]);
++		if (p > best)
++			best = p;
++	}
++	return best;
++}
++
++static int slot_step(slot_rt_t *s, int heard)
++{
++	bool is_a = heard == (int)s->a;
++	bool is_b = s->kind == QCII_TWO && heard == (int)s->b;
++
++	switch (s->state) {
++	case ST_IDLE:
++		if (!is_a)
++			return 0;
++		s->state = s->kind == QCII_LONG ? ST_LONG : ST_A;
++		s->run = 1;
++		s->miss = 0;
++		return 0;
++	case ST_A:
++		if (is_a) {
++			if (s->run < 255)
++				s->run++;
++			s->miss = 0;
++			return 0;
++		}
++		if (s->run < a_blocks) {
++			if (heard < 0 && s->miss == 0) {
++				s->miss = 1;
++				return 0;
++			}
++			s->state = ST_IDLE;
++			return 0;
++		}
++		if (is_b) {
++			s->state = ST_B;
++			s->run = 1;
++			s->miss = 0;
++			return 0;
++		}
++		if (heard < 0) {
++			s->state = ST_GAP;
++			s->miss = 1;
++			return 0;
++		}
++		s->state = ST_IDLE;
++		return 0;
++	case ST_GAP:
++		if (is_b) {
++			s->state = ST_B;
++			s->run = 1;
++			s->miss = 0;
++			return 0;
++		}
++		if (is_a) {
++			s->miss = 0;
++			return 0;
++		}
++		if (heard < 0) {
++			if (++s->miss > QCII_GAP_BLOCKS)
++				s->state = ST_IDLE;
++			return 0;
++		}
++		s->state = ST_IDLE;
++		return 0;
++	case ST_B:
++		if (!is_b) {
++			if (heard < 0 && s->miss == 0) {
++				s->miss = 1;
++				return 0;
++			}
++			s->state = ST_IDLE;
++			return 0;
++		}
++		s->miss = 0;
++		if (++s->run >= b_blocks) {
++			s->state = ST_HOLD;
++			s->miss = 0;
++			return 1;
++		}
++		return 0;
++	case ST_LONG:
++		if (!is_a) {
++			if (heard < 0 && s->miss == 0) {
++				s->miss = 1;
++				return 0;
++			}
++			s->state = ST_IDLE;
++			return 0;
++		}
++		s->miss = 0;
++		if (++s->run >= long_blocks) {
++			s->state = ST_HOLD;
++			s->miss = 0;
++			return 1;
++		}
++		return 0;
++	case ST_HOLD:
++		if ((s->kind == QCII_LONG && is_a) || (s->kind == QCII_TWO && (is_a || is_b))) {
++			s->miss = 0;
++			return 0;
++		}
++		if (++s->miss >= QCII_REARM_BLOCKS)
++			s->state = ST_IDLE;
++		return 0;
++	default:
++		s->state = ST_IDLE;
++		return 0;
++	}
++}
++
++static int decode_block(const int16_t *x, uint32_t now)
++{
++	int64_t energy = 0, best_p = 0, second_p = 0;
++	int best = -1;
++	int heard = -1;
++	unsigned i;
++	int matched = -1;
++
++	if (!monitor_on || det_n == 0)
++		return -1;
++	for (i = 0; i < QCII_N; i++) {
++		int32_t v = x[i] >> 4;
++		energy += (int64_t)v * v;
++	}
++	for (i = 0; i < det_n; i++) {
++		int64_t p = tone_power(x, (uint8_t)i);
++		if (p > best_p) {
++			second_p = best_p;
++			best_p = p;
++			best = (int)i;
++		} else if (p > second_p) {
++			second_p = p;
++		}
++	}
++	if (best >= 0 && energy >= QCII_ENERGY_FLOOR &&
++	    best_p * QCII_RATIO_DEN > energy * (int64_t)QCII_N * QCII_RATIO_NUM / 2 &&
++	    (second_p == 0 || best_p * QCII_LEAD_DEN >= second_p * QCII_LEAD_NUM))
++		heard = (int)det[best].hz;
++	for (i = 0; i < QCII_SLOTS; i++) {
++		if (rt[i].kind == QCII_OFF)
++			continue;
++		if (slot_step(&rt[i], heard) && matched < 0) {
++			matched = (int)i;
++			publish(rt[i].kind, rt[i].a, rt[i].b, now);
++		}
++	}
++	return matched;
++}
++
++int qcii_feed(const int16_t *pcm, unsigned n, uint32_t now_ms)
++{
++	int matched = -1;
++
++	if (pcm == NULL || n == 0 || !monitor_on)
++		return -1;
++	while (n > 0) {
++		unsigned take = QCII_N - acc_n;
++		int got;
++		if (take > n)
++			take = n;
++		memcpy(acc + acc_n, pcm, take * sizeof acc[0]);
++		acc_n += take;
++		pcm += take;
++		n -= take;
++		if (acc_n < QCII_N)
++			break;
++		got = decode_block(acc, now_ms);
++		acc_n = 0;
++		if (got >= 0 && matched < 0)
++			matched = got;
++	}
++	return matched;
++}
++
++static uint8_t audio_norm(uint8_t audio)
++{
++	return audio == QCII_AUDIO_CALL ? QCII_AUDIO_CALL : QCII_AUDIO_ALWAYS;
++}
++
++static uint8_t copy_edit(uint8_t *on, uint8_t *audio, qcii_slot_t *slots, qcii_times_t *times)
++{
++	uint8_t s1, s2 = 0;
++	do {
++		s1 = edit_seq;
++		if (s1 & 1u)
++			continue;
++		if (on != NULL)
++			*on = edit_on;
++		if (audio != NULL)
++			*audio = edit_audio;
++		if (slots != NULL)
++			memcpy(slots, edit_slots, sizeof edit_slots);
++		if (times != NULL)
++			*times = edit_times;
++		s2 = edit_seq;
++	} while (s1 != s2);
++	return s1;
++}
++
++void qcii_program_load(uint8_t on, uint8_t audio, const qcii_slot_t *slots)
++{
++	qcii_slot_t tmp[QCII_SLOTS];
++	uint8_t i;
++
++	if (edit_seq != 0)
++		return;
++	memset(tmp, 0, sizeof tmp);
++	if (slots != NULL) {
++		memcpy(tmp, slots, sizeof tmp);
++		for (i = 0; i < QCII_SLOTS; i++)
++			clamp_slot(&tmp[i]);
++	}
++	edit_on = on ? 1u : 0u;
++	edit_audio = audio_norm(audio);
++	audio_mode = edit_audio;
++	memcpy(edit_slots, tmp, sizeof edit_slots);
++	configure(edit_on != 0, edit_slots, QCII_SLOTS);
++}
++
++void qcii_program_load_times(const qcii_times_t *times)
++{
++	if (edit_seq != 0)
++		return;
++	edit_times = norm_times(times);
++	apply_times(&edit_times);
++}
++
++void qcii_program_get(uint8_t *on, uint8_t *audio, qcii_slot_t *slots)
++{
++	(void)copy_edit(on, audio, slots, NULL);
++}
++
++void qcii_program_get_times(qcii_times_t *out)
++{
++	(void)copy_edit(NULL, NULL, NULL, out);
++}
++
++void qcii_program_set(uint8_t on, uint8_t audio, const qcii_slot_t *slots)
++{
++	qcii_slot_t tmp[QCII_SLOTS];
++	uint8_t i;
++
++	memset(tmp, 0, sizeof tmp);
++	if (slots != NULL)
++		memcpy(tmp, slots, sizeof tmp);
++	for (i = 0; i < QCII_SLOTS; i++)
++		clamp_slot(&tmp[i]);
++	edit_seq++;
++	edit_on = on ? 1u : 0u;
++	edit_audio = audio_norm(audio);
++	memcpy(edit_slots, tmp, sizeof edit_slots);
++	edit_dirty = 1;
++	edit_pending = 1;
++	edit_seq++;
++}
++
++void qcii_program_set_times(const qcii_times_t *times)
++{
++	qcii_times_t t = norm_times(times);
++	edit_seq++;
++	edit_times = t;
++	edit_dirty = 1;
++	edit_pending = 1;
++	edit_seq++;
++}
++
++bool qcii_program_dirty(void)
++{
++	return edit_dirty != 0;
++}
++
++uint8_t qcii_program_capture(uint8_t *on, uint8_t *audio, qcii_slot_t *slots)
++{
++	return copy_edit(on, audio, slots, NULL);
++}
++
++uint8_t qcii_program_capture_all(uint8_t *on, uint8_t *audio, qcii_slot_t *slots, qcii_times_t *times)
++{
++	return copy_edit(on, audio, slots, times);
++}
++
++void qcii_program_apply(void)
++{
++	uint8_t on, audio, seq;
++	qcii_slot_t slots[QCII_SLOTS];
++	qcii_times_t times;
++
++	if (!edit_pending)
++		return;
++	seq = copy_edit(&on, &audio, slots, &times);
++	audio_mode = audio_norm(audio);
++	apply_times(&times);
++	configure(on != 0, slots, QCII_SLOTS);
++	if (edit_seq == seq)
++		edit_pending = 0;
++}
++
++void qcii_program_stored(uint8_t seq)
++{
++	if (edit_seq == seq)
++		edit_dirty = 0;
++}
++
++void qcii_audio_bind(bool (*start)(void), void (*stop)(void), uint16_t (*read)(int16_t *, uint16_t))
++{
++	audio_start = start;
++	audio_stop = stop;
++	audio_read = read;
++}
++
++bool qcii_audio_start(void)
++{
++	return audio_start != NULL && audio_start();
++}
++
++void qcii_audio_stop(void)
++{
++	if (audio_stop != NULL)
++		audio_stop();
++}
++
++uint16_t qcii_audio_read(int16_t *buf, uint16_t max)
++{
++	if (audio_read == NULL || buf == NULL)
++		return 0;
++	return audio_read(buf, max);
++}
+diff -ruN qcii-patch-before/core/radio/qcii.h qcii-patch-after/core/radio/qcii.h
+--- qcii-patch-before/core/radio/qcii.h	1970-01-01 00:00:00.000000000 +0000
++++ qcii-patch-after/core/radio/qcii.h	2026-12-05 00:51:21.499984350 +0000
+@@ -0,0 +1,91 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Open25-DM32 Contributors
++// Two-tone and long-tone receive alert. The radio listens on the FM channel it is already on and plays a
++// local alert when a selected pair, or one tone held, is heard. The tones are frequencies in Hz, typed on the
++// radio. It does not transmit paging tones.
++#ifndef RADIO_QCII_H
++#define RADIO_QCII_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <stdbool.h>
++
++#define QCII_SLOTS	8
++#define QCII_OFF	0
++#define QCII_TWO	1
++#define QCII_LONG	2
++#define QCII_HZ_MIN	250
++#define QCII_HZ_MAX	3500
++#define QCII_AUDIO_ALWAYS	0	// hear the channel, and alert when a tone matches
++#define QCII_AUDIO_CALL		1	// stay quiet until a tone matches, then play the voice
++
++// Minimum tone durations in tenths of a second (0 = default). Rounded to 128 ms decode blocks.
++#define QCII_A_DS_MIN		3u	// 0.3 s
++#define QCII_A_DS_MAX		30u	// 3.0 s
++#define QCII_A_DS_DEF		8u	// 0.8 s (6 blocks = 768 ms for a 1.0 s first tone)
++#define QCII_B_DS_MIN		5u	// 0.5 s
++#define QCII_B_DS_MAX		50u	// 5.0 s
++#define QCII_B_DS_DEF		15u	// 1.5 s (12 blocks = 1536 ms for a 3.0 s second tone)
++#define QCII_LONG_DS_MIN	20u	// 2.0 s
++#define QCII_LONG_DS_MAX	100u	// 10.0 s
++#define QCII_LONG_DS_DEF	60u	// 6.0 s (47 blocks = 6016 ms for an 8.0 s long tone)
++
++typedef struct {
++	uint8_t kind;		// QCII_OFF, QCII_TWO or QCII_LONG
++	uint8_t pad;
++	uint16_t a_hz;		// first tone, Hz. 0 = not set. The same tone twice is a long tone
++	uint16_t b_hz;		// second tone; ignored for a long tone
++} qcii_slot_t;
++
++typedef struct {
++	uint8_t a_ds;		// minimum Tone A duration in tenths of a second (0 = default)
++	uint8_t b_ds;		// minimum Tone B duration in tenths of a second (0 = default)
++	uint8_t long_ds;	// minimum Long tone duration in tenths of a second (0 = default)
++} qcii_times_t;
++
++typedef struct {
++	uint8_t kind;
++	uint16_t a_hz, b_hz;
++} qcii_alert_t;
++
++void qcii_hz_text(uint16_t hz, char *buf, size_t n);	// "732", or empty when unset or out of range
++
++// Decoder. qcii_feed returns the lowest slot that matched on this call, or -1. Sample rate is 8 kHz.
++void qcii_set_slots(bool on, const qcii_slot_t *slots, uint8_t n);
++void qcii_set_times(const qcii_times_t *times);
++void qcii_get_times(qcii_times_t *out);
++void qcii_reset(void);
++int qcii_feed(const int16_t *pcm, unsigned n, uint32_t now_ms);
++bool qcii_active(void);
++bool qcii_calls_only(void);		// the stored radio-wide choice; channels decide for themselves
++void qcii_note_time(uint32_t now_ms);
++bool qcii_quiet(bool selective);	// this channel is selective, tones are armed, and the voice hold is over
++// A selected tone has started and the pair or long tone has not finished or failed. Scan stays on the channel.
++bool qcii_busy(void);
++bool qcii_hold_open(uint32_t now_ms);	// about 45 s after a match, so the voice that follows is heard
++// While a carrier is already up: one 128 ms tone block, the first 32 ms audio half, and a poll.
++// A quiet channel does not use this. The scan keeps its normal stop and a page still pauses once a tone starts.
++#define QCII_SCAN_DWELL_MS	200
++bool qcii_alert_get(qcii_alert_t *out, uint32_t now_ms);
++
++// The screen edits this copy. The radio task applies it and writes it back to settings.
++void qcii_program_load(uint8_t on, uint8_t audio, const qcii_slot_t *slots);
++void qcii_program_load_times(const qcii_times_t *times);
++void qcii_program_get(uint8_t *on, uint8_t *audio, qcii_slot_t *slots);
++void qcii_program_get_times(qcii_times_t *out);
++void qcii_program_set(uint8_t on, uint8_t audio, const qcii_slot_t *slots);
++void qcii_program_set_times(const qcii_times_t *times);
++bool qcii_program_dirty(void);
++uint8_t qcii_program_capture(uint8_t *on, uint8_t *audio, qcii_slot_t *slots);
++uint8_t qcii_program_capture_all(uint8_t *on, uint8_t *audio, qcii_slot_t *slots, qcii_times_t *times);
++void qcii_program_apply(void);
++void qcii_program_stored(uint8_t seq);
++
++// The FM sample source. Unbound, start fails and read returns nothing, so host tests never need the modem.
++// Start while already started begins again from the newest sample (the radio retuned).
++void qcii_audio_bind(bool (*start)(void), void (*stop)(void), uint16_t (*read)(int16_t *, uint16_t));
++bool qcii_audio_start(void);
++void qcii_audio_stop(void);
++uint16_t qcii_audio_read(int16_t *buf, uint16_t max);
++
++#endif
+diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/radio_sm.c
+--- qcii-patch-before/core/radio/radio_sm.c	2026-12-05 00:49:42.000000000 +0000
++++ qcii-patch-after/core/radio/radio_sm.c	2026-12-05 01:08:38.547951264 +0000
+@@ -12,6 +12,9 @@
+ #include "radio/tones.h"
+ #include "settings/settings.h"
+ #include "config.h"
++#if CONFIG_QCII
++#include "radio/qcii.h"
++#endif
+ #include "hal_dtmf.h"
+ #include "codeplug/codeplug_modes.h"	// channel kinds (docs/spec/channel-modes.md): parked channels, in every build
+ #include "codeplug/codeplug_tag.h"	// CODEPLUG_SYSTEM_NONE
+@@ -183,6 +186,14 @@
+ #define BENCH_HELD(sm)		false
+ #endif
+ 
++#if CONFIG_QCII
++static bool page_want(const radio_sm_t *sm);
++static bool page_gates_audio(const radio_sm_t *sm);
++static void page_init(const settings_t *st);
++static void page_stop(void);
++static void page_service(radio_sm_t *sm, uint32_t now_ms);
++#endif
++
+ static const uint32_t vfo_start_hz[] = { 146520000, 145500000, 446000000, 433500000 };
+ 
+ // Used ahead of their definitions by the emergency and trunking code
+@@ -523,6 +534,10 @@
+ 			return (v->nxdn.flags & RADIO_NXDN_PLAYED) != 0;
+ 		}
+ #endif
++#if CONFIG_QCII
++		if (v->ch.mode == RADIO_MODE_FM && qcii_quiet(v->ch.selective) && !v->monitor)
++			return false;	// selective call: a carrier is not a call until a tone matches
++#endif
+ 		return true;		// FM: the squelch opened, something plays
+ 	default:
+ 		return false;
+@@ -803,12 +818,18 @@
+ 
+ // Speaker and LEDs follow the state; only changes go to the board
+ // FM: the board's speaker path follows the squelch (or the monitor). DMR voice goes out as PCM from the vocoder
+-// (core/dmr/ambe routes the speaker itself); the green LED shows a call being played
++// (core/dmr/ambe routes the speaker itself); the green LED shows a call being played.
++// A selective-call channel keeps that path shut until a tone matches. A monitor channel plays every
++// transmission and still alerts. The side-key monitor still opens a selective channel.
+ static void outputs(radio_sm_t *sm)
+ {
+ 	bool tx = sm->view.state == RS_TX;
+ 	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch);
+-	bool open = !tx && fm && !sm->view.am_unavailable && (sm->view.monitor || sm->view.state == RS_RX || (sm->view.state == RS_TX_DENIED && sm->deny_rx));
++	bool page_gate = false;
++#if CONFIG_QCII
++	page_gate = page_gates_audio(sm);
++#endif
++	bool open = !tx && fm && !sm->view.am_unavailable && (sm->view.monitor || (sm->view.state == RS_RX && !page_gate) || (sm->view.state == RS_TX_DENIED && sm->deny_rx));
+ #if CONFIG_APRS_RX && CONFIG_DUAL_WATCH
+ 	if (open && aprs_dual_packet(sm, sm->led_now) != APRS_RX_PACKET_NONE)
+ 		open = false;
+@@ -1131,6 +1152,11 @@
+ 	}
+ #endif
+ 	radio_mode_t board_mode = air ? RADIO_MODE_DMR : mode;
++#if CONFIG_QCII
++	if (board_mode != RADIO_MODE_FM || sm->view.am) {
++		page_stop();		// release the FM RX audio tap before switching to DMR / P25 / NXDN or AM
++	}
++#endif
+ 	if (board_mode != sm->board_mode) {
+ 		sm->board_mode = board_mode;
+ 		board.radio->set_mode(board_mode);
+@@ -1761,6 +1787,9 @@
+ #if CONFIG_DMR_REPLAY
+ 	ambeVoiceReplayRetune();
+ #endif
++#if CONFIG_QCII
++	page_stop();
++#endif
+ 	return board.radio->tx(hz, bw, power, tone);
+ }
+ 
+@@ -4817,11 +4846,58 @@
+ }
+ #endif
+ 
++// Background zone scan: the selected channel stays the radio's channel while the receiver looks at the others.
++// The screens keep it (radio_sm_shown_view) until a stop has a signal; PTT talks on it and the scan goes on after.
++static bool scan_home_on;
++static bool scan_home_talk;
++static channel_t scan_home_ch;
++static uint16_t scan_home_number;
++
++static bool scan_home(const radio_sm_t *sm)
++{
++	return scan_home_on && sm->scan.kind == SCAN_ZONE;
++}
++
++static bool scan_home_searching(const radio_sm_t *sm)
++{
++	return scan_home(sm) && (sm->scan.phase == SCAN_PH_LISTEN || sm->scan.phase == SCAN_PH_PROBE);
++}
++
++static void scan_shown_view(const radio_sm_t *sm, radio_view_t *v)
++{
++	if (!scan_home_searching(sm) || v->vfo || v->zone_pos == sm->scan.origin_pos) {
++		return;
++	}
++	if (v->state == RS_RX) {
++		v->state = RS_IDLE;
++	}
++	v->ch = scan_home_ch;
++	v->zone_pos = sm->scan.origin_pos;
++	v->channel_number = scan_home_number;
++}
++
++static bool scan_home_tune(radio_sm_t *sm, uint32_t now_ms)
++{
++	if (!sm->view.vfo && sm->view.zone_pos == sm->scan.origin_pos) {
++		return true;
++	}
++	channel_t ch;
++	if (sm->scan.origin_pos >= sm->zone.count ||
++	    !channel_read(sm->zone.channels[sm->scan.origin_pos], &ch)) {
++		return false;
++	}
++	set_channel(sm, sm->scan.origin_pos, &ch);
++	tune(sm, now_ms);
++	scan_tuned(&sm->scan, now_ms);
++	return true;
++}
++
+ static bool scan_usable(uint16_t pos, void *ctx)
+ {
+ 	const radio_sm_t *sm = ctx;
+ 	channel_t ch;
+-	return pos < sm->zone.count && channel_read(sm->zone.channels[pos], &ch) && !ch.scan_skip &&
++	return pos < sm->zone.count && channel_read(sm->zone.channels[pos], &ch) &&
++	       (!ch.scan_skip || (scan_home(sm) && pos == sm->scan.origin_pos)) &&
+ 	       scan_listens(&ch, sm->zone.channels[pos]);
+ }
+ 
+@@ -5214,6 +5290,7 @@
+ 	bool hear_all = hear_all_on(sm);	// never in dual watch (hear_all_on)
+ #endif
+ 	scan_end(sc);
++	scan_home_on = scan_home_talk = false;
+ 	sm->view.scan_last_stop = 0;
+ 	if (cancel) {
+ 		if (kind == SCAN_DUAL) {
+@@ -5413,6 +5490,10 @@
+ 		}
+ 	}
+ 	if (kind != SCAN_VFO) {
++		scan_home_on = kind == SCAN_ZONE;
++		scan_home_talk = false;
++		scan_home_ch = sm->view.ch;
++		scan_home_number = sm->view.channel_number;
+ 		// Nothing to scan when no other channel qualifies
+ 		scan_t probe = *sc;
+ 		if (sc->watch && sc->priority_pos == sm->view.zone_pos)
+@@ -5420,6 +5501,7 @@
+ 		int next = scan_next_pos(&probe, sm->zone.count, scan_usable, sm);
+ 		if (next < 0 || next == sm->view.zone_pos) {
+ 			scan_end(sc);
++			scan_home_on = false;
+ 			return;
+ 		}
+ 	}
+@@ -5652,8 +5734,16 @@
+ 		}
+ #endif
+ 		uint32_t since = now_ms - sc->tuned_ms;
++#if CONFIG_QCII
++		// A page on this look: stay until the tones finish and the voice hold ends, then the look ends as usual.
++		if (page_want(sm) && (qcii_busy() || qcii_hold_open(now_ms)))
++			return true;
++#endif
+ 		if (since >= sc->cfg.settle_ms && scan_carrier_heard(sm, st, now_ms)) {
+-			sm->dual_peek_heard = true;
++#if CONFIG_QCII
++			if (!(page_want(sm) && sm->view.ch.selective))
++#endif
++				sm->dual_peek_heard = true;
+ 		}
+ 		if (since < dwell) {
+ 			return true;
+@@ -5692,10 +5782,33 @@
+ }
+ #endif
+ 
++#if CONFIG_QCII
++// The stored dwell of the running scan (as scan_config sets it). page_carrier: this stop has a signal, so stay long
++// enough for one tone block. A quiet channel keeps the stored dwell: nine quiet channels at 400 ms was long enough to
++// miss a call.
++static uint16_t scan_dwell_now(const radio_sm_t *sm, bool page_carrier)
++{
++	uint16_t dwell = sm->scan.kind == SCAN_ZONE ? sm->set.zone_scan_dwell_ms : sm->set.scan_dwell_ms;
++	if (dwell < sm->scan.cfg.settle_ms)
++		dwell = sm->scan.cfg.settle_ms;
++	if (sm->scan.kind == SCAN_DUAL && dwell < RADIO_SCAN_DUAL_MIN_DWELL_MS)
++		dwell = RADIO_SCAN_DUAL_MIN_DWELL_MS;
++	if (page_carrier && dwell < QCII_SCAN_DWELL_MS)
++		dwell = QCII_SCAN_DWELL_MS;
++	return dwell;
++}
++#endif
++
+ // Every poll while scanning: pause on the monitor, what the receiver hears, move on
+ static void scan_service(radio_sm_t *sm, const radio_status_t *st, uint32_t now_ms)
+ {
+ 	scan_t *sc = &sm->scan;
++#if CONFIG_QCII
++	bool page = page_want(sm);
++	bool page_carrier = false;
++	if (sc->kind == SCAN_DUAL)
++		sc->cfg.dwell_ms = scan_dwell_now(sm, false);	// the stop before may have been stretched
++#endif
+ #if CONFIG_DUAL_WATCH
+ 	if (sc->kind == SCAN_DUAL && board.rx2 != NULL && rx2_service(sm, now_ms)) {
+ 		scan_publish(sm);
+@@ -5719,7 +5832,12 @@
+ 		return;
+ 	}
+ #endif
++	// A paging tone in progress is not a carrier yet. Pausing keeps this stop until the pair finishes or fails.
++#if CONFIG_QCII
++	scan_pause(sc, sm->view.monitor || (page && qcii_busy()), now_ms);
++#else
+ 	scan_pause(sc, sm->view.monitor, now_ms);
++#endif
+ 	bool dmr = sm->view.ch.mode == RADIO_MODE_DMR;
+ 	bool air = air_mode(sm->view.ch.mode);
+ 	bool carrier = scan_carrier_heard(sm, st, now_ms);
+@@ -5769,6 +5887,18 @@
+ #endif
+ 	{
+ 		active = sm->view.state == RS_RX && (sm->view.squelch != 0 || carrier);
++#if CONFIG_QCII
++		// A page is a tone on a carrier. Stretch this stop only after the retune reading is this channel's.
++		page_carrier = page && carrier && now_ms - sc->tuned_ms >= sc->cfg.settle_ms && !qcii_hold_open(now_ms);
++		// A selective channel does not park on ordinary traffic. A tone in progress is already a pause, and a match holds.
++		if (page && sm->view.ch.selective && !qcii_busy() && !qcii_hold_open(now_ms)) {
++			active = false;
++			carrier = false;
++		} else if (page && qcii_hold_open(now_ms)) {
++			// A matched page opens the speaker with no CTCSS. Hold the stop the same way a signal does.
++			active = true;
++		}
++#endif
+ 	}
+ 	if (sc->kind != SCAN_DUAL) {
+ 		// A rejected call's earlier carrier must not keep the scanner probing this stop.
+@@ -5789,6 +5919,10 @@
+ 		}
+ 		sc->cfg.dwell_ms = dwell < sc->cfg.settle_ms ? sc->cfg.settle_ms : dwell;
+ 	}
++#if CONFIG_QCII
++	if (page_carrier)
++		sc->cfg.dwell_ms = scan_dwell_now(sm, true);
++#endif
+ 	// A no-tone FM carrier still needs a poll for the squelch, which runs after this scan step.
+ 	sc->cfg.probe_ms = dmr ? RADIO_SCAN_DMR_PROBE_MS : air ? RADIO_SCAN_AIR_PROBE_MS :
+ 			   tone_needed(sm) ? RADIO_SCAN_FM_PROBE_MS : RADIO_POLL_MS;
+@@ -5847,6 +5981,9 @@
+ 		sm->dual_keep[0].valid = sm->dual_keep[1].valid = false;
+ #endif
+ 	}
++	if (scan_home_searching(sm)) {
++		cancel = true;
++	}
+ 	scan_stop(sm, cancel, now_ms);
+ }
+ 
+@@ -5886,7 +6023,7 @@
+ 		break;
+ 	case RSCAN_NUISANCE:
+ 	case RSCAN_NUISANCE_AT: {
+-		if (!scan_on(&sm->scan) || dual_running(sm))
++		if (!scan_on(&sm->scan) || dual_running(sm) || scan_home_searching(sm))
+ 			break;
+ 		bool vfo = sm->scan.kind == SCAN_VFO;
+ 		uint32_t current = vfo ? sm->view.ch.rx_hz : RADIO_SCAN_ZONE_STOP | sm->view.zone_pos;
+@@ -6131,6 +6268,9 @@
+ 
+ void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v)
+ {
++#if CONFIG_SCAN
++	scan_shown_view(sm, v);
++#endif
+ 	if (!sm->roam_shown || sm->roam.state != ROAM_SURVEY) {
+ 		return;
+ 	}
+@@ -6333,7 +6473,15 @@
+ }
+ #else
+ static inline void roam_cancel(radio_sm_t *sm, uint32_t now_ms) { (void)sm; (void)now_ms; }
+-void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v) { (void)sm; (void)v; }
++void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v)
++{
++#if CONFIG_SCAN
++	scan_shown_view(sm, v);
++#else
++	(void)sm;
++	(void)v;
++#endif
++}
+ #endif
+ 
+ #if CONFIG_APRS_AFSK
+@@ -7965,9 +8113,14 @@
+ 	} else
+ #endif
+ 	if (scan_on(&sm->scan)) {
+-		// On a signal: talk back on it. Still searching: back to the start channel
+-		bool on_signal = sm->scan.phase == SCAN_PH_HOLD || sm->scan.phase == SCAN_PH_RESUME;
+-		scan_stop(sm, !on_signal, now_ms);
++		if (scan_home(sm) && scan_home_tune(sm, now_ms)) {
++			scan_home_talk = true;
++			scan_talked(&sm->scan, now_ms);
++			scan_publish(sm);
++		} else {
++			bool on_signal = sm->scan.phase == SCAN_PH_HOLD || sm->scan.phase == SCAN_PH_RESUME;
++			scan_stop(sm, !on_signal, now_ms);
++		}
+ 	}
+ #endif
+ 	sm->ptt = true;
+@@ -8456,6 +8609,9 @@
+ 	if (sm->board_mode == RADIO_MODE_DMR) {
+ 		dmr_end(sm);	// the modem is free for the hotspot
+ 	}
++#if CONFIG_QCII
++	page_stop();
++#endif
+ 	if (sm->board_mode != RADIO_MODE_DMR) {
+ 		sm->board_mode = RADIO_MODE_DMR;
+ 		board.radio->set_mode(RADIO_MODE_DMR);
+@@ -8550,6 +8706,9 @@
+ 	if (sm->board_mode == RADIO_MODE_DMR) {
+ 		dmr_end(sm);	// the call stack and P25 let go of the modem
+ 	}
++#if CONFIG_QCII
++	page_stop();
++#endif
+ 	if (sm->board_mode != RADIO_MODE_DMR) {
+ 		sm->board_mode = RADIO_MODE_DMR;
+ 		board.radio->set_mode(RADIO_MODE_DMR);
+@@ -8886,6 +9045,11 @@
+ 		}
+ 	}
+ #endif
++#if CONFIG_SCAN
++	if (scan_home(sm)) {
++		pos = sm->scan.origin_pos;
++	}
++#endif
+ 	st->vfo = vfo;
+ 	// Zones moved and not followed yet: the indexes here are the old ones, and the zone write saved the new ones
+ 	// (zone_settle.c). Checked under the settings lock, so a write can't come between
+@@ -9349,6 +9513,9 @@
+ 	sm->base_squelch = RADIO_SQUELCH_DEFAULT;
+ 	sm->view.squelch = RADIO_SQUELCH_DEFAULT;
+ 	settings_to_radio(&st, &sm->set);	// as saved (docs/spec/settings-store.md 3)
++#if CONFIG_QCII
++	page_init(&st);
++#endif
+ #if CONFIG_DMR
+ 	sm->dmr_killed = (st.t3_kill & SETTINGS_T3_KILLED) != 0;	// a kill holds in a build without trunking too
+ 	sm->view.dmr.killed = sm->dmr_killed;
+@@ -10660,8 +10827,14 @@
+ 		vfo_pick = o->vfo && o->pos == sm->vfo_idx ? !sm->vfo_idx : sm->vfo_idx;
+ 	}
+ #endif
++	bool from_home = false, rescan = false;
++#if CONFIG_SCAN
++	from_home = scan_home(sm);
++	rescan = from_home && !busy &&
++		 (req->type == RREQ_CH_STEP || req->type == RREQ_ZONE_POS || req->type == RREQ_ZONE);
++#endif
+ 	if (retunes(req->type)) {
+-		scan_stop(sm, dual_running(sm), now_ms);	// dual watch: the change starts from the selected one
++		scan_stop(sm, dual_running(sm) || from_home, now_ms);
+ 	}
+ #if CONFIG_SCAN && CONFIG_DUAL_WATCH
+ 	if (vfo_pick >= 0) {
+@@ -10838,6 +11011,15 @@
+ 			dual_to_selected(sm, now_ms);	// the command belongs to the selected slot on both press and release
+ 		}
+ #endif
++#if CONFIG_SCAN
++		// Background zone scan between signals: monitor is for the selected channel and pauses the scan there
++		if (req->arg == 1 && scan_home_searching(sm)) {
++			if (!scan_home_tune(sm, now_ms)) {
++				scan_stop(sm, true, now_ms);
++			}
++			scan_publish(sm);
++		}
++#endif
+ 		bool toggle = req->type == RREQ_MONITOR_TOGGLE;
+ 		if (!toggle && req->arg == 1) {
+ 			sm->monitor_before_hold = sm->view.monitor;
+@@ -11454,6 +11636,13 @@
+ 	default:
+ 		break;
+ 	}
++#if CONFIG_SCAN
++	if (rescan && !scan_on(&sm->scan) && !sm->view.vfo && sm->view.state != RS_TX) {
++		scan_start(sm, SCAN_ZONE, 0, 0, now_ms);
++	}
++#else
++	(void)rescan;
++#endif
+ 	persist(sm, now_ms);
+ }
+ 
+@@ -11603,6 +11792,125 @@
+ 	}
+ }
+ 
++#if CONFIG_QCII
++static bool page_audio;
++static uint32_t page_hz;
++
++static void page_init(const settings_t *st)
++{
++	qcii_times_t times = { st->qcii_a_ds, st->qcii_b_ds, st->qcii_long_ds };
++	page_audio = false;
++	page_hz = 0;
++	qcii_program_load_times(&times);
++	qcii_program_load(st->qcii_on, st->qcii_audio, st->qcii);
++}
++
++static void page_stop(void)
++{
++	qcii_reset();
++	page_hz = 0;
++	if (page_audio) {
++		qcii_audio_stop();
++		page_audio = false;
++	}
++}
++
++static bool page_gates_audio(const radio_sm_t *sm)
++{
++	return page_want(sm) && sm->view.ch.selective && !qcii_hold_open(sm->led_now);
++}
++
++static bool page_want(const radio_sm_t *sm)
++{
++	if (!qcii_active())
++		return false;
++	if (sm->view.ch.mode != RADIO_MODE_FM || sm->view.am || sm->view.bcast || sm->hotspot ||
++	    BENCH_HELD(sm) || parked(&sm->view.ch))
++		return false;
++	if (sm->view.state == RS_TX || sm->standby)
++		return false;
++	// Scan stays. scan_service lengthens an FM stop and pauses it while a tone is in progress, then holds a match.
++#if CONFIG_APRS_AFSK
++	if (sm->aprs_phase != APRS_RF_OFF)
++		return false;
++#endif
++	return true;
++}
++
++static void page_alert(radio_sm_t *sm)
++{
++#if CONFIG_BEEP
++	uint8_t level = beep_level_now(sm);
++	if (sm->set.beep_level == 0) {
++		level = 50;
++		if (board.radio != NULL && board.radio->volume != NULL && !board.radio->volume_pcm) {
++			level = radio_beep_level(level, sm->volume_sent);
++		}
++	}
++	beep_play(BEEP_PAGE, level, beep_shared_now());
++#else
++	(void)sm;
++#endif
++}
++
++static void page_sync(uint32_t now_ms)
++{
++	qcii_program_apply();
++	if (qcii_program_dirty()) {
++		uint8_t on, audio, seq;
++		qcii_slot_t slots[QCII_SLOTS];
++		qcii_times_t times;
++		settings_t *w;
++		seq = qcii_program_capture_all(&on, &audio, slots, &times);
++		w = settings_begin();
++		w->qcii_on = on;
++		w->qcii_audio = audio;
++		memcpy(w->qcii, slots, sizeof w->qcii);
++		w->qcii_a_ds = times.a_ds;
++		w->qcii_b_ds = times.b_ds;
++		w->qcii_long_ds = times.long_ds;
++		settings_end(now_ms);
++		qcii_program_stored(seq);
++	}
++}
++
++static void page_service(radio_sm_t *sm, uint32_t now_ms)
++{
++	bool want;
++	qcii_note_time(now_ms);
++	page_sync(now_ms);
++	want = page_want(sm);
++	if (!want || sm->view.ch.rx_hz != page_hz) {
++		qcii_reset();
++		page_hz = sm->view.ch.rx_hz;
++		if (page_audio && want) {
++			// Another channel (every scan stop): the same tap from now on, nothing of the last channel in it. The
++			// audio source stays started, so the board's speaker routing doesn't switch back and forth at each stop
++			page_audio = qcii_audio_start();
++		} else if (page_audio) {
++			qcii_audio_stop();
++			page_audio = false;
++		}
++	}
++	if (!want)
++		return;
++	if (!page_audio) {
++		page_audio = qcii_audio_start();
++		qcii_reset();
++	}
++	if (!page_audio)
++		return;
++	for (;;) {
++		int16_t buf[256];
++		uint16_t n = qcii_audio_read(buf, 256);
++		if (n == 0)
++			break;
++		if (qcii_feed(buf, n, now_ms) >= 0)
++			page_alert(sm);
++	}
++}
++#endif
++
+ #if CONFIG_BATTERY_SAVE
+ static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
+ {
+@@ -11628,6 +11936,11 @@
+ 		return false;	// ... and the ID at the start of a transmission
+ 	}
+ #endif
++#if CONFIG_QCII
++	if (page_want(sm)) {
++		return false;	// a sleeping receiver misses the page
++	}
++#endif
+ #if CONFIG_SCAN
+ 	if (scan_on(&sm->scan)) {
+ 		return false;
+@@ -11829,6 +12142,9 @@
+ 	}
+ 	follow_volume(sm);
+ 	battery_poll(sm, now_ms);
++#if CONFIG_QCII
++	page_service(sm, now_ms);	// before battery saving: a page needs the receiver awake, and early returns still reset it
++#endif
+ #if CONFIG_BEEP
+ 	bool shared = voice_streaming();
+ 	if (sm->beep_due != BEEP_NONE && (int32_t)(now_ms - sm->beep_due_ms) >= 0) {
+@@ -11956,6 +12272,7 @@
+ #if CONFIG_SCAN
+ 	if (scan_on(&sm->scan) && !sm->ptt && sm->view.state != RS_TX && sm->view.state != RS_TX_DENIED && !sm->hotspot) {
+ 		uint32_t steps = sm->scan.steps;
++		scan_home_talk = false;
+ 		scan_service(sm, &st, now_ms);
+ 		if (sm->scan.steps != steps) {
+ 			outputs(sm);
+@@ -11967,6 +12284,9 @@
+ 		scan_talked(&sm->scan, now_ms);	// transmitting: the wait after it starts when it ends
+ 	}
+ #endif
++	else if (scan_home_talk && scan_home(sm) && !sm->hotspot) {
++		scan_talked(&sm->scan, now_ms);
++	}
+ #endif
+ #if CONFIG_VOX
+ 	vox_poll(sm, now_ms);
+@@ -12088,9 +12408,15 @@
+ 	unsigned open_below = threshold + fm_squelch_open_margin(sm, sq);
+ 	unsigned close_below = threshold + RADIO_SQL_HYST_DB;
+ 	bool listening = bcast_listening(sm);
+-	bool opens = (listening || (sm->view.tone_ok && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&
++	bool tone_pass = sm->view.tone_ok;
++#if CONFIG_QCII
++	if (sm->view.ch.mode == RADIO_MODE_FM && qcii_hold_open(now_ms)) {
++		tone_pass = true;	// post-page hold bypasses PL/DCS; carrier squelch still gates audio
++	}
++#endif
++	bool opens = (listening || (tone_pass && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&
+ 		     !parked(&sm->view.ch) && !sm->view.am_unavailable;
+-	bool holds = !sm->view.am_unavailable && (listening || (sm->view.tone_ok && (sq == 0 || st.noise < close_below)));
++	bool holds = !sm->view.am_unavailable && (listening || (tone_pass && (sq == 0 || st.noise < close_below)));
+ 
+ 	if (sm->view.state == RS_IDLE) {
+ 		if (opens) {
+diff -ruN qcii-patch-before/core/settings/settings.c qcii-patch-after/core/settings/settings.c
+--- qcii-patch-before/core/settings/settings.c	2026-12-05 00:49:41.000000000 +0000
++++ qcii-patch-after/core/settings/settings.c	2026-12-05 00:57:49.891879072 +0000
+@@ -29,7 +29,7 @@
+ _Static_assert(sizeof(settings_t) % 4 == 0, "settings_t has tail padding");
+ _Static_assert(offsetof(settings_t, dual_b) == SETTINGS_PAGE_BYTES, "page 1 starts at its first field");
+ _Static_assert(offsetof(settings_t, ref_trim_ppb) % 2 == 0, "ref_trim_ppb is aligned");
+-_Static_assert(sizeof(settings_t) == 468, "settings_t changed size: update docs/spec/settings-store.md 3 and this");
++_Static_assert(sizeof(settings_t) == 524, "settings_t changed size: update docs/spec/settings-store.md 3 and this");
+ 
+ static settings_t live;			// under the quick lock
+ static settings_t saved;		// what the newest record holds (or the defaults)
+diff -ruN qcii-patch-before/core/settings/settings.h qcii-patch-after/core/settings/settings.h
+--- qcii-patch-before/core/settings/settings.h	2026-12-05 00:49:42.000000000 +0000
++++ qcii-patch-after/core/settings/settings.h	2026-12-05 00:57:49.891879072 +0000
+@@ -15,6 +15,7 @@
+ 
+ #include <stdint.h>
+ #include <stdbool.h>
++#include "radio/qcii.h"
+ 
+ #define SETTINGS_LAYOUT		1	// bumped only when a field changes meaning or moves (old records then reset)
+ #define SETTINGS_SAVE_DELAY_MS	2000
+@@ -277,6 +278,17 @@
+ 	uint8_t reserved_fm_mdc;
+ 	uint8_t vfo_dmr_type[2];	// VFO_DMR_TYPE_*; older saves default to the legacy key type
+ 	int8_t digital_bass_db, digital_treble_db; // previously zero-filled padding
++	// Two-tone receive alert (core/radio/qcii.h), appended so an older record reads it as off.
++	// The radio only listens: nothing here is transmitted. qcii_on 0 = monitor off.
++	// qcii_audio 0 = hear the channel and still alert (QCII_AUDIO_ALWAYS). 1 = stay quiet until a
++	// tone matches, then play the voice (QCII_AUDIO_CALL). Each slot stores the tone frequencies in Hz.
++	uint8_t qcii_on;
++	uint8_t qcii_audio;		// also keeps qcii[] on a 2-byte boundary
++	qcii_slot_t qcii[QCII_SLOTS];
++	uint8_t qcii_a_ds;		// Tone A minimum duration in tenths of a second (0 = default)
++	uint8_t qcii_b_ds;		// Tone B minimum duration in tenths of a second (0 = default)
++	uint8_t qcii_long_ds;		// Long tone minimum duration in tenths of a second (0 = default)
++	uint8_t qcii_pad[3];		// 0 (settings_t stays a multiple of 4 with no implicit tail padding)
+ } settings_t;
+ 
+ // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
+diff -ruN qcii-patch-before/core/ui/ui_menus.c qcii-patch-after/core/ui/ui_menus.c
+--- qcii-patch-before/core/ui/ui_menus.c	2026-12-05 00:49:42.000000000 +0000
++++ qcii-patch-after/core/ui/ui_menus.c	2026-12-05 01:04:30.104988316 +0000
+@@ -5,6 +5,7 @@
+ // actions on a station, Contacts, Messages, Recent, Channels, Tools, Settings grouped by intent, the talk target
+ // picker, information pages and the one confirmation (factory reset, P7).
+ #include <stddef.h>
++#include <stdio.h>
+ #include <string.h>
+ #include "board.h"
+ #include "ui_nav.h"
+@@ -33,6 +34,7 @@
+ #include "config.h"
+ #include "hal_time.h"
+ #include "radio/tones.h"
++#include "radio/qcii.h"
+ #include "radio/mic_gain.h"
+ #include "radio/digital_rx_trim.h"
+ #include "radio/ref_trim.h"
+@@ -2982,6 +2984,7 @@
+        CE_BURST,
+        CE_ANI, CE_ANI_SEND, CE_ANI_ID, CE_ANI_DECODE,	// an FM channel's signaling ID (MDC-1200): its type, when it is sent, the ID, decode
+        CE_CC, CE_TS, CE_CONTACT, CE_LIST, CE_ID, CE_DMO, CE_CRC_DIAG, CE_BEEP, CE_ALIAS1, CE_ALIAS2, CE_TOT, CE_SCAN, CE_ECO,
++       CE_SELECTIVE,
+        CE_DMR_PRIVACY, CE_DMR_KEY, CE_AES, CE_NXDN_SCRAMBLER,
+        CE_ZONES, CE_GO, CE_SHARE, CE_SAVE, CE_SAVE_NEW, CE_COUNT, CE_NONE = 0xFF };
+ 
+@@ -3109,7 +3112,7 @@
+ 	[CE_CRC_DIAG] = CE_FIELD(dmr_crc_diag),
+ 	[CE_BEEP] = CE_FIELD(no_beep), [CE_ALIAS1] = { offsetof(channel_t, alias_tx), 1, CODEPLUG_ALIAS_TS1_TEXT },
+ 	[CE_ALIAS2] = { offsetof(channel_t, alias_tx), 1, CODEPLUG_ALIAS_TS2_TEXT }, [CE_TOT] = CE_FIELD(tot_s),
+-	[CE_SCAN] = CE_FIELD(scan_skip), [CE_ECO] = CE_FIELD(no_eco),
++	[CE_SCAN] = CE_FIELD(scan_skip), [CE_ECO] = CE_FIELD(no_eco), [CE_SELECTIVE] = CE_FIELD(selective),
+ };
+ 
+ #if CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_DSTAR
+@@ -3595,7 +3598,8 @@
+ 		if (r == CE_CRC_DIAG && (!CONFIG_DMR_CRC_DIAG || !dmr || ced_ch.kind != CODEPLUG_KIND_NONE ||
+ 					 !board.dmr || !board.dmr->rx_crc_rejected))
+ 			continue;
+-		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_VOX || r == CE_BURST;
++		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_VOX || r == CE_BURST ||
++			       r == CE_SELECTIVE;
+ 		bool dmr_only = r >= CE_CC && r <= CE_ALIAS2;
+ 		bool tone = r == CE_RX_TONE || r == CE_TX_TONE;
+ 		// P25, NXDN and YSF: no sub-audio tones or width; of the digital rows the talk target and unit ID, P25's
+@@ -3621,6 +3625,8 @@
+ 			continue;
+ 		if (r == CE_MODE && !ced_mode_row())
+ 			continue;
++		if (r == CE_SELECTIVE && (!CONFIG_QCII || am || ced_ch.kind != CODEPLUG_KIND_NONE))
++			continue;
+ 		// The radio core skips the burst on a board with no TX tone, so no row for it there (a host board
+ 		// without a radio keeps the row)
+ 		if (r == CE_BURST && (!CONFIG_FM_TX_TONES || (board.radio != NULL && board.radio->tx_tone == NULL)))
+@@ -3852,6 +3858,7 @@
+ 		TRN(CHAN_LABEL_TALKER_ALIAS_TS1, "Talker alias TS1"),
+ 		TRN(CHAN_LABEL_TALKER_ALIAS_TS2, "Talker alias TS2"), TRN(CHAN_LABEL_TX_TIMEOUT, "TX time-out"),
+ 		TRN(WORD_SCAN, "Scan"), TRN(LABEL_BATTERY_SAVER, "Battery saver"),
++		TRN(CHAN_LABEL_PAGE, "Page"),
+ 		TRN(CHAN_LABEL_DMR_PRIVACY, "Privacy"), TRN(CHAN_LABEL_DMR_KEY, "Key ID"),
+ 		TRN(CHAN_LABEL_AES_KEY, "AES-256 key"), TRN(CHAN_LABEL_NXDN_SCRAMBLER, "NXDN scrambler"), TRN(TITLE_ZONES, "Zones"),
+ 		TRN(CHAN_ROW_TUNE_TO, "Tune to this ch"), TRN(SHARE_ROW_CHANNEL_TO, GLYPH_SHARE " Share channel to..."),
+@@ -4180,6 +4187,9 @@
+ 	case CE_ECO:
+ 		sb_onoff(&b, !ch->no_eco);
+ 		break;
++	case CE_SELECTIVE:
++		sb_str(&b, ch->selective ? TR(CHAN_VALUE_SELECTIVE, "Selective") : TR(CHAN_VALUE_MONITOR, "Monitor"));
++		break;
+ 	case CE_ZONES:
+ 		sb_chinfo_zones(&b, ced_num);
+ 		break;
+@@ -4882,6 +4892,7 @@
+ 	case CE_ALIAS2: c->alias_tx ^= CODEPLUG_ALIAS_TS2_TEXT; break;
+ 	case CE_SCAN: c->scan_skip = !c->scan_skip; break;
+ 	case CE_ECO: c->no_eco = !c->no_eco; break;
++	case CE_SELECTIVE: c->selective = !c->selective; break;
+ 	case CE_NUMBER: ui_toast(TR(CHAN_TOAST_NUMBER_IS_FIXED, "Save as new channel to use another number")); break;
+ #if CONFIG_ZONE_EDIT
+ 	case CE_ZONES: ui_push(SCR_CHZONES, ced_num); break;
+@@ -7713,7 +7724,7 @@
+ // Internal tool IDs stay independent of the shortcuts assigned to visible rows.
+ enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER,
+        T_ZONE_SCAN, T_RX_EXT, T_VFO_SCAN_LOW, T_VFO_SCAN_HIGH, T_TONE_SCAN, T_RSSI_GRAPH, T_MONITOR_SCAN, T_CW,
+-       T_SATELLITE, T_NXDN_CHMAP, T_COUNT };
++       T_SATELLITE, T_NXDN_CHMAP, T_FIRE_PAGE, T_COUNT };
+ 
+ // Defined with the generic settings groups below; appended to Tools so every existing tool keeps its number
+ #if CONFIG_SCAN && CONFIG_UI_SETTINGS
+@@ -7733,6 +7744,8 @@
+ 	}
+ 	if (i == T_SATELLITE)
+ 		return CONFIG_SATELLITE_TLE;
++	if (i == T_FIRE_PAGE)
++		return CONFIG_QCII;
+ 	if (i == T_HOTSPOT || i == T_USB_NET || i == T_SFR)
+ 		return false;
+ 	if (i == T_RSSI_GRAPH)
+@@ -7822,6 +7835,9 @@
+ #if UI_CHMAP
+ 		[T_NXDN_CHMAP] = TRN(CHMAP_TITLE, "Trunk table"),
+ #endif
++#if CONFIG_QCII
++		[T_FIRE_PAGE] = TRN(TOOLS_ROW_FIRE_PAGE, "Fire page"),
++#endif
+ 	};
+ 	uint16_t i = tools_row(row);
+ 	if (i >= T_COUNT)
+@@ -7980,6 +7996,9 @@
+ #if CONFIG_SATELLITE_TLE
+ 	case T_SATELLITE: ui_push(SCR_SATELLITE_PASSES, 0); break;
+ #endif
++#if CONFIG_QCII
++	case T_FIRE_PAGE: ui_push(SCR_PAGE, 0); break;
++#endif
+ 	default: break;
+ 	}
+ }
+@@ -7990,6 +8009,368 @@
+ 	.count = tools_count, .item = tools_item, .select = tools_select,
+ };
+ 
++// ======================= Fire page (Quick Call II, receive only) =======================
++
++#if CONFIG_QCII
++#define PAGE_ARG_TIMES		(QCII_SLOTS + 1u)
++
++static bool page_is_times(void)
++{
++	return ui_frame()->arg == PAGE_ARG_TIMES;
++}
++
++static uint8_t page_slot(void)
++{
++	uint16_t arg = ui_frame()->arg;
++	if (arg == 0 || arg > QCII_SLOTS)
++		return 0xFF;
++	return (uint8_t)(arg - 1u);
++}
++
++static char page_digits[5];
++static uint8_t page_len;
++static uint8_t page_edit_row;
++static uint8_t page_edit_slot = 0xFF;
++static uint8_t page_time_row = 0xFF;
++static uint8_t page_time_val;
++
++static void page_edit_clear(void)
++{
++	page_len = 0;
++	page_digits[0] = 0;
++	page_edit_row = 0;
++}
++
++static void page_edit_sync(void)
++{
++	uint8_t slot = page_slot();
++	if (slot != page_edit_slot) {
++		page_edit_clear();
++		page_edit_slot = slot;
++	} else if (page_len != 0 && ui_frame()->focus != page_edit_row) {
++		page_edit_clear();
++	}
++	if (!page_is_times() || (page_time_row != 0xFF && ui_frame()->focus != page_time_row))
++		page_time_row = 0xFF;
++}
++
++static uint16_t page_typed(void)
++{
++	uint16_t v = 0;
++	uint8_t i;
++	for (i = 0; i < page_len; i++)
++		v = (uint16_t)(v * 10u + (uint16_t)(page_digits[i] - '0'));
++	return v;
++}
++
++static void page_hz_text(uint16_t hz, char *buf, size_t n)
++{
++	if (hz == 0)
++		snprintf(buf, n, "----");
++	else
++		snprintf(buf, n, "%u", (unsigned)hz);
++}
++
++static void page_ds_text(uint8_t ds, char *buf, size_t n)
++{
++	snprintf(buf, n, "%u.%u s", (unsigned)(ds / 10u), (unsigned)(ds % 10u));
++}
++
++static void page_time_bounds(uint16_t row, uint8_t *lo, uint8_t *hi, uint8_t *step)
++{
++	if (row == 0) {
++		*lo = QCII_A_DS_MIN;
++		*hi = QCII_A_DS_MAX;
++		*step = 1u;
++	} else if (row == 1) {
++		*lo = QCII_B_DS_MIN;
++		*hi = QCII_B_DS_MAX;
++		*step = 1u;
++	} else {
++		*lo = QCII_LONG_DS_MIN;
++		*hi = QCII_LONG_DS_MAX;
++		*step = 5u;
++	}
++}
++
++static uint16_t page_count(void)
++{
++	if (page_is_times())
++		return 3u;
++	return page_slot() == 0xFF ? (uint16_t)(2u + QCII_SLOTS) : 3u;
++}
++
++static void page_item(uint16_t row, ui_item_t *it)
++{
++	uint8_t on, slot = page_slot();
++	qcii_slot_t slots[QCII_SLOTS];
++	qcii_times_t times;
++	char fa[16], fb[16];
++
++	page_edit_sync();
++	if (page_is_times()) {
++		uint8_t ds;
++		qcii_program_get_times(&times);
++		if (row == 0) {
++			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TONE_A, "Tone A"));
++			ds = times.a_ds;
++		} else if (row == 1) {
++			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TONE_B, "Tone B"));
++			ds = times.b_ds;
++		} else {
++			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TONE_LONG, "Long tone"));
++			ds = times.long_ds;
++		}
++		if (page_time_row == row) {
++			ds = page_time_val;
++			it->flags |= UI_ITEM_EDIT;
++		}
++		page_ds_text(ds, it->value, sizeof it->value);
++		item_num(it, (uint16_t)(row + 1u));
++		return;
++	}
++	qcii_program_get(&on, NULL, slots);
++	if (slot == 0xFF) {
++		if (row == 0) {
++			str_copy(it->label, sizeof it->label, TR(KEYFN_VALUE_MONITOR, "Monitor"));
++			str_copy(it->value, sizeof it->value, on ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off"));
++		} else if (row <= QCII_SLOTS) {
++			qcii_slot_t *s = &slots[row - 1u];
++			snprintf(it->label, sizeof it->label, "%s %u", TR(PAGE_WORD_SLOT, "Slot"), (unsigned)row);
++			page_hz_text(s->a_hz, fa, sizeof fa);
++			page_hz_text(s->b_hz, fb, sizeof fb);
++			if (s->kind == QCII_LONG || (s->kind == QCII_TWO && s->a_hz != 0 && s->a_hz == s->b_hz))
++				snprintf(it->value, sizeof it->value, "%s %s", TR(PAGE_VALUE_LONG, "Long"), fa);
++			else if (s->kind == QCII_TWO)
++				snprintf(it->value, sizeof it->value, "%s / %s", fa, fb);
++			else
++				str_copy(it->value, sizeof it->value, TR(VALUE_OFF, "Off"));
++		} else {
++			qcii_program_get_times(&times);
++			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TIMES, "Tone times"));
++			snprintf(it->value, sizeof it->value, "%u.%u/%u.%u/%u.%us",
++				(unsigned)(times.a_ds / 10u), (unsigned)(times.a_ds % 10u),
++				(unsigned)(times.b_ds / 10u), (unsigned)(times.b_ds % 10u),
++				(unsigned)(times.long_ds / 10u), (unsigned)(times.long_ds % 10u));
++		}
++		item_num(it, (uint16_t)(row + 1u));
++		return;
++	}
++	{
++		qcii_slot_t *s = &slots[slot];
++		switch (row) {
++		case 0:
++			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_TYPE, "Type"));
++			str_copy(it->value, sizeof it->value, s->kind == QCII_TWO ? TR(PAGE_VALUE_TWO, "2-tone") :
++				s->kind == QCII_LONG ? TR(PAGE_VALUE_LONG, "Long") : TR(VALUE_OFF, "Off"));
++			break;
++		case 1:
++			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_FIRST, "First Hz"));
++			if (page_edit_row == 1 && page_len != 0) {
++				str_copy(it->value, sizeof it->value, page_digits);
++				it->flags |= UI_ITEM_EDIT;
++			} else if (s->a_hz == 0) {
++				str_copy(it->value, sizeof it->value, "----");
++			} else {
++				snprintf(it->value, sizeof it->value, "%u Hz", (unsigned)s->a_hz);
++			}
++			break;
++		default:
++			str_copy(it->label, sizeof it->label, TR(PAGE_ROW_SECOND, "Second Hz"));
++			if (page_edit_row == 2 && page_len != 0) {
++				str_copy(it->value, sizeof it->value, page_digits);
++				it->flags |= UI_ITEM_EDIT;
++			} else if (s->b_hz == 0) {
++				str_copy(it->value, sizeof it->value, "----");
++			} else {
++				snprintf(it->value, sizeof it->value, "%u Hz", (unsigned)s->b_hz);
++			}
++			if (s->kind == QCII_LONG)
++				it->flags |= UI_ITEM_DIM;
++			break;
++		}
++		item_num(it, (uint16_t)(row + 1u));
++	}
++}
++
++static void page_select(uint16_t row, bool hold)
++{
++	uint8_t on, audio, slot = page_slot();
++	qcii_slot_t slots[QCII_SLOTS];
++	(void)hold;
++	page_edit_sync();
++	if (page_is_times()) {
++		qcii_times_t times;
++		qcii_program_get_times(&times);
++		if (page_time_row == row) {
++			if (row == 0)
++				times.a_ds = page_time_val;
++			else if (row == 1)
++				times.b_ds = page_time_val;
++			else
++				times.long_ds = page_time_val;
++			qcii_program_set_times(&times);
++			page_time_row = 0xFF;
++		} else {
++			page_time_row = (uint8_t)row;
++			page_time_val = row == 0 ? times.a_ds : row == 1 ? times.b_ds : times.long_ds;
++		}
++		ui_dirty();
++		return;
++	}
++	qcii_program_get(&on, &audio, slots);
++	if (slot == 0xFF) {
++		if (row == 0) {
++			qcii_program_set(!on, audio, slots);
++			ui_dirty();
++		} else if (row <= QCII_SLOTS) {
++			ui_push(SCR_PAGE, row);
++		} else {
++			ui_push(SCR_PAGE, PAGE_ARG_TIMES);
++		}
++		return;
++	}
++	if (row == 2 && slots[slot].kind == QCII_LONG) {
++		ui_toast(TR(PAGE_LONG_USES_FIRST, "A long tone holds the first tone"));
++		return;
++	}
++	if (row == 0) {
++		uint8_t kind = slots[slot].kind;
++		slots[slot].kind = kind == QCII_OFF ? QCII_TWO : kind == QCII_TWO ? QCII_LONG : QCII_OFF;
++		qcii_program_set(on, audio, slots);
++		ui_dirty();
++	}
++}
++
++static bool page_key(const input_event_t *ev)
++{
++	uint8_t on, audio, slot = page_slot();
++	uint16_t focus;
++	bool press = ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_LONG;
++	qcii_slot_t slots[QCII_SLOTS];
++
++	page_edit_sync();
++	if (page_is_times()) {
++		if (page_time_row == 0xFF)
++			return false;
++		int dir = ev->action == ACT_NAV_UP ? 1 : ev->action == ACT_NAV_DOWN ? -1 :
++			ev->action == ACT_ENC_STEP ? (ev->value > 0 ? 1 : -1) : 0;
++		if (dir != 0 && ev->gesture != GESTURE_UP) {
++			uint8_t lo, hi, step;
++			int32_t v;
++			page_time_bounds(page_time_row, &lo, &hi, &step);
++			v = (int32_t)page_time_val + dir * (int32_t)step;
++			if (v < (int32_t)lo)
++				v = lo;
++			else if (v > (int32_t)hi)
++				v = hi;
++			page_time_val = (uint8_t)v;
++			ui_dirty();
++			return true;
++		}
++		if (ev->action == ACT_BACK && ev->gesture == GESTURE_PRESS) {
++			page_time_row = 0xFF;
++			ui_dirty();
++			return true;
++		}
++		return false;
++	}
++	if (slot == 0xFF)
++		return false;
++	focus = ui_frame()->focus;
++	if (focus != 1 && focus != 2)
++		return false;
++	qcii_program_get(&on, &audio, slots);
++	if (focus == 2 && slots[slot].kind == QCII_LONG) {
++		if (press && ((ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) || ev->action == ACT_SELECT)) {
++			ui_toast(TR(PAGE_LONG_USES_FIRST, "A long tone holds the first tone"));
++			return true;
++		}
++		return false;
++	}
++	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9 && press) {
++		char d = (char)('0' + (ev->action - ACT_DIGIT_0));
++		uint16_t v;
++		if (page_edit_row != focus)
++			page_edit_clear();
++		page_edit_row = (uint8_t)focus;
++		if (page_len >= 4)
++			return true;
++		page_digits[page_len++] = d;
++		page_digits[page_len] = 0;
++		v = page_typed();
++		if (v > QCII_HZ_MAX) {
++			page_digits[--page_len] = 0;
++			if (page_len == 0)
++				page_edit_row = 0;
++			ui_toast(TR(PAGE_HZ_RANGE, "Tones go from 250 to 3500"));
++		}
++		ui_dirty();
++		return true;
++	}
++	if (ev->action == ACT_BACK && ev->gesture == GESTURE_PRESS && page_edit_row == focus && page_len > 0) {
++		page_digits[--page_len] = 0;
++		if (page_len == 0)
++			page_edit_row = 0;
++		ui_dirty();
++		return true;
++	}
++	if (ev->action == ACT_SELECT && press && page_edit_row == focus && page_len > 0) {
++		uint16_t v = page_typed();
++		if (v < QCII_HZ_MIN || v > QCII_HZ_MAX) {
++			ui_toast(TR(PAGE_HZ_RANGE, "Tones go from 250 to 3500"));
++			return true;
++		}
++		if (focus == 1)
++			slots[slot].a_hz = v;
++		else
++			slots[slot].b_hz = v;
++		qcii_program_set(on, audio, slots);
++		page_edit_clear();
++		ui_dirty();
++		return true;
++	}
++	return false;
++}
++
++static const char *page_title(void)
++{
++	static char buf[24];
++	uint8_t slot;
++	if (page_is_times())
++		return TR(PAGE_ROW_TIMES, "Tone times");
++	slot = page_slot();
++	if (slot == 0xFF)
++		return NULL;
++	snprintf(buf, sizeof buf, "%s %u", TR(PAGE_WORD_SLOT, "Slot"), (unsigned)slot + 1u);
++	return buf;
++}
++
++static const char *page_body(void)
++{
++	if (page_is_times() || page_slot() != 0xFF)
++		return NULL;
++	return TR(PAGE_BODY, "FM, including scan. On a channel, Page is Monitor or Selective.");
++}
++
++static const char *page_hint(void)
++{
++	if (page_is_times())
++		return page_time_row != 0xFF ? TR(PAGE_HINT_TIME, "Up/Down  OK sets") : TR(PAGE_HINT, "OK changes  Back");
++	if (page_slot() == 0xFF)
++		return TR(PAGE_HINT, "OK changes  Back");
++	return TR(PAGE_HINT_HZ, "Type the Hz  OK sets");
++}
++
++static const ui_scr_def_t page_screen = {
++	.name = "fire-page", .flags = SF_LIST | SF_NUMBERED | SF_HINT_FN,
++	.prefix = TRN(TOOLS_ROW_FIRE_PAGE, "Fire page"),
++	.hint_fn = page_hint,
++	.count = page_count, .item = page_item, .select = page_select, .title = page_title, .body = page_body,
++	.key = page_key,
++};
++#endif
++
+ #if CONFIG_MONITOR_SCAN
+ enum { MS_START, MS_BAND, MS_LO, MS_HI, MS_STEP, MS_RSSI, MS_FILTER, MS_CONFIG_COUNT };
+ enum { MS_PAUSE, MS_SKIP, MS_SAVE, MS_STOP, MS_FREQ, MS_SIGNAL, MS_MODE, MS_CC, MS_TS, MS_TG, MS_ID,
+@@ -10573,6 +10954,9 @@
+ 	[SCR_PIN] = &ui_pin_screen,
+ #endif
+ 	[SCR_DMR_ID] = &dmr_id_screen, [SCR_SPLASH_PREVIEW] = &splash_preview_screen,
++#if CONFIG_QCII
++	[SCR_PAGE] = &page_screen,
++#endif
+ #if CONFIG_TONE_SCAN
+ 	[SCR_TONE_SCAN] = &tone_scan_screen,
+ #endif
+diff -ruN qcii-patch-before/core/ui/ui_nav.h qcii-patch-after/core/ui/ui_nav.h
+--- qcii-patch-before/core/ui/ui_nav.h	2026-12-05 00:49:41.000000000 +0000
++++ qcii-patch-after/core/ui/ui_nav.h	2026-12-05 00:59:00.311434210 +0000
+@@ -46,6 +46,9 @@
+ 	SCR_SATELLITE_PASSES,		// Tools > Satellite: predict and select the next installed-TLE passes
+ 	SCR_SATELLITE,			// selected satellite: live pass details and tracking controls
+ 	SCR_SATELLITE_TEXT,		// one 69-character TLE line
++#if CONFIG_QCII
++	SCR_PAGE,			// Tools > Fire page: Quick Call II tones to listen for (core/radio/qcii.h)
++#endif
+ #if CONFIG_BACKLIGHT_TEST
+ 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests
+ #endif
+diff -ruN qcii-patch-before/platform/hrc7000/dmr_glue.c qcii-patch-after/platform/hrc7000/dmr_glue.c
+--- qcii-patch-before/platform/hrc7000/dmr_glue.c	2026-12-05 00:49:41.000000000 +0000
++++ qcii-patch-after/platform/hrc7000/dmr_glue.c	2026-12-05 00:58:15.635667460 +0000
+@@ -28,6 +28,9 @@
+ #if CONFIG_AIR
+ #include "modem/hrc7000/hrc7000_air.h"
+ #endif
++#if CONFIG_QCII
++#include "fm_rx_audio.h"
++#endif
+ #include "hal_time.h"
+ #include "FreeRTOS.h"
+ #include "task.h"
+@@ -318,6 +321,9 @@
+ 	if (task == NULL) {
+ 		xTaskCreate(dmr_task, "dmr", DMR_TASK_STACK, NULL, DMR_TASK_PRIORITY, &task);
+ 	}
++#if CONFIG_QCII
++	qcii_fm_bind();
++#endif
+ }
+ 
+ void hrc_dmr_enter(void)
+diff -ruN qcii-patch-before/platform/hrc7000/fm_rx_audio.c qcii-patch-after/platform/hrc7000/fm_rx_audio.c
+--- qcii-patch-before/platform/hrc7000/fm_rx_audio.c	2026-12-05 00:49:39.000000000 +0000
++++ qcii-patch-after/platform/hrc7000/fm_rx_audio.c	2026-12-05 00:57:59.423793605 +0000
+@@ -1,29 +1,50 @@
+ // SPDX-License-Identifier: MIT
+ // Copyright (c) 2026 The RadioFoundry Authors
+-// HR_C7000 FM receive audio (fm_rx_audio.h, modem-hrc7000.md 8.5). In FM the modem writes its demodulated audio into
+-// two 256-sample halves of its RX RAM in turn and raises system interrupt bit 14 as each fills (every 32 ms). The DMR
+-// glue owns that interrupt and calls half_ready for the bit; it copies the half into the ring. The radio task polls
+-// every 25 ms, so the ring holds four halves (128 ms) for a late poll. The ring comes from the RTOS heap only while
+-// APRS listens: static RAM is short on these radios.
++// Copyright (c) 2026 Open25-DM32 Contributors
++// HR_C7000 FM receive audio (fm_rx_audio.h). In FM the modem writes its demodulated audio into two 256-sample halves
++// of its RX RAM in turn and raises system interrupt bit 14 as each fills (every 32 ms). The DMR glue owns that
++// interrupt and calls half_ready for the bit; it copies the half into the ring. The radio task polls every 25 ms, so
++// the ring holds four halves (128 ms) for a late poll. The ring comes from the RTOS heap only while someone is
++// listening: static RAM is short on these radios.
++//
++// APRS and the Quick Call II monitor each have a cursor. A half is dropped only when the reader furthest behind has
++// no room for it, and a reader that is not running does not hold the ring. Starting snaps that reader to the newest
++// sample so it does not decode audio from before it was listening.
+ #include "config.h"
+-#if CONFIG_APRS_RX
++#if CONFIG_APRS_RX || CONFIG_QCII
+ #include "fm_rx_audio.h"
+ #include "dmr_glue.h"
+ #include "platform.h"
+ #include "FreeRTOS.h"
++#if CONFIG_QCII
++#include "radio/qcii.h"
++#endif
+ 
+ #define RING_HALVES	4u
+ #define RING		(RING_HALVES * HRC7000_FM_RX_SAMPLES)	// samples, a power of two
+ 
+ static hrc7000_t *modem;
+ static int16_t *ring;
+-static volatile uint16_t head, tail;	// free running, in samples: the interrupt moves head, the task tail
++static volatile uint16_t head, tail, tap_tail;	// free running, in samples
++static volatile uint8_t aprs_on, tap_on;
+ static volatile uint32_t halves, dropped;
+ 
+ static HRC_RAMFUNC void half_ready(void)
+ {
+-	if ((uint16_t)(head - tail) > RING - HRC7000_FM_RX_SAMPLES) {
+-		dropped++;	// the radio task hasn't read: keep what is there, lose this half
++	uint16_t behind = 0;
++	/* In the ISR itself: this function runs from RAM, and a call out to flash is not safe here. */
++	if (aprs_on) {
++		uint16_t n = (uint16_t)(head - tail);
++		if (n > behind)
++			behind = n;
++	}
++	if (tap_on) {
++		uint16_t n = (uint16_t)(head - tap_tail);
++		if (n > behind)
++			behind = n;
++	}
++	if (behind > RING - HRC7000_FM_RX_SAMPLES) {
++		dropped++;	// the furthest reader hasn't taken this half: keep what is there
+ 		return;
+ 	}
+ 	if (hrc7000_fm_rx_audio(modem, &ring[head & (RING - 1u)]) != 0) {
+@@ -32,21 +53,16 @@
+ 	}
+ }
+ 
+-void hrc_fm_rx_attach(hrc7000_t *m)
+-{
+-	modem = m;
+-}
+-
+-bool hrc_fm_rx_start(void)
++static bool ring_up(void)
+ {
+-	if (modem == NULL || ring != NULL) {
++	if (ring != NULL)
++		return true;
++	if (modem == NULL)
+ 		return false;
+-	}
+ 	ring = pvPortMalloc(RING * sizeof(int16_t));
+-	if (ring == NULL) {
++	if (ring == NULL)
+ 		return false;
+-	}
+-	head = tail = 0;
++	head = tail = tap_tail = 0;
+ 	if (!hrc_dmr_fm_rx_hook(half_ready)) {
+ 		vPortFree(ring);
+ 		ring = NULL;
+@@ -56,37 +72,121 @@
+ 	return true;
+ }
+ 
+-void hrc_fm_rx_stop(void)
++static void ring_down_if_idle(void)
+ {
+-	if (ring == NULL) {
++	if (aprs_on || tap_on || ring == NULL)
+ 		return;
+-	}
+ 	hrc7000_fm_rx_audio_irq(modem, false);
+ 	hrc_dmr_fm_rx_hook(NULL);	// after this the interrupt no longer touches the ring
+ 	vPortFree(ring);
+ 	ring = NULL;
+ }
+ 
+-uint16_t hrc_fm_rx_read(int16_t *buf, uint16_t max)
++static uint16_t copy_from(volatile uint16_t *cursor, int16_t *buf, uint16_t max)
+ {
+-	if (ring == NULL) {
++	uint16_t t, n, i;
++	if (ring == NULL)
+ 		return 0;
+-	}
+-	uint16_t t = tail, n = (uint16_t)(head - t);
+-	if (n > max) {
++	t = *cursor;
++	n = (uint16_t)(head - t);
++	if (n > max)
+ 		n = max;
+-	}
+-	for (uint16_t i = 0; i < n; i++) {
++	for (i = 0; i < n; i++)
+ 		buf[i] = ring[(uint16_t)(t + i) & (RING - 1u)];
+-	}
+ 	hrc_barrier();
+-	tail = (uint16_t)(t + n);
++	*cursor = (uint16_t)(t + n);
+ 	return n;
+ }
+ 
++void hrc_fm_rx_attach(hrc7000_t *m)
++{
++	modem = m;
++}
++
++#if CONFIG_APRS_RX
++bool hrc_fm_rx_start(void)
++{
++	if (aprs_on || !ring_up())
++		return false;
++	tail = head;
++	hrc_barrier();
++	aprs_on = 1;
++	return true;
++}
++
++void hrc_fm_rx_stop(void)
++{
++	if (!aprs_on)
++		return;
++	aprs_on = 0;
++	hrc_barrier();
++	ring_down_if_idle();
++}
++
++uint16_t hrc_fm_rx_read(int16_t *buf, uint16_t max)
++{
++	if (!aprs_on)
++		return 0;
++	return copy_from(&tail, buf, max);
++}
++
+ void hrc_fm_rx_stats(uint32_t *h, uint32_t *d)
+ {
+ 	*h = halves;
+ 	*d = dropped;
+ }
+ #endif
++
++#if CONFIG_QCII
++static void (*tap_route)(bool on);
++
++void hrc_fm_rx_listen(void (*route)(bool on))
++{
++	tap_route = route;
++}
++
++// Started while already reading (the radio retuned): the same tap from the newest sample on, so nothing of the
++// channel just left is decoded and the board's routing stays as it is.
++static bool tap_start(void)
++{
++	if (tap_on) {
++		tap_tail = head;
++		return true;
++	}
++	if (tap_route != NULL)
++		tap_route(true);
++	if (!ring_up()) {
++		if (tap_route != NULL)
++			tap_route(false);
++		return false;
++	}
++	tap_tail = head;
++	hrc_barrier();
++	tap_on = 1;
++	return true;
++}
++
++static void tap_stop(void)
++{
++	if (!tap_on)
++		return;
++	tap_on = 0;
++	hrc_barrier();
++	ring_down_if_idle();
++	if (tap_route != NULL)
++		tap_route(false);
++}
++
++static uint16_t tap_read(int16_t *buf, uint16_t max)
++{
++	if (!tap_on)
++		return 0;
++	return copy_from(&tap_tail, buf, max);
++}
++
++void qcii_fm_bind(void)
++{
++	qcii_audio_bind(tap_start, tap_stop, tap_read);
++}
++#endif
++#endif
+diff -ruN qcii-patch-before/platform/hrc7000/fm_rx_audio.h qcii-patch-after/platform/hrc7000/fm_rx_audio.h
+--- qcii-patch-before/platform/hrc7000/fm_rx_audio.h	2026-12-05 00:49:39.000000000 +0000
++++ qcii-patch-after/platform/hrc7000/fm_rx_audio.h	2026-12-05 00:57:59.423793605 +0000
+@@ -1,7 +1,8 @@
+ // SPDX-License-Identifier: MIT
+ // Copyright (c) 2026 The RadioFoundry Authors
+-// HR_C7000 FM receive audio for the APRS demodulator (fm_rx_audio.c): the modem's own copy of its demodulated FM
+-// audio, 8 kHz, into a ring the radio task drains (hal_afsk.h receive side, modem-hrc7000.md 8.5)
++// Copyright (c) 2026 Open25-DM32 Contributors
++// HR_C7000 FM receive audio (fm_rx_audio.c): the modem's own copy of its demodulated FM audio, 8 kHz, into a ring
++// the radio task drains. APRS and the Quick Call II monitor share the ring, each with its own read cursor.
+ #ifndef HRC_FM_RX_AUDIO_H
+ #define HRC_FM_RX_AUDIO_H
+ 
+@@ -10,19 +11,32 @@
+ #include "config.h"
+ #include "modem/hrc7000/hrc7000.h"
+ 
+-#if CONFIG_APRS_RX
++#if CONFIG_APRS_RX || CONFIG_QCII
+ // Once, from the radio init, after the modem is attached
+ void hrc_fm_rx_attach(hrc7000_t *modem);
++#else
++static inline void hrc_fm_rx_attach(hrc7000_t *modem) { (void)modem; }
++#endif
++
++#if CONFIG_APRS_RX
+ // Start and stop (task level). Start takes the ring from the RTOS heap and fails without it, or without the DMR
+-// glue's system interrupt (CONFIG_DMR off)
++// glue's system interrupt (CONFIG_DMR off). A second start while APRS is already reading fails. Paging may already
++// be reading: that does not fail this start, and this stop does not free the ring out from under paging.
+ bool hrc_fm_rx_start(void);
+ void hrc_fm_rx_stop(void);
+ // Up to max samples since the last call (hal_afsk_t rx_read)
+ uint16_t hrc_fm_rx_read(int16_t *buf, uint16_t max);
+ // Halves taken and halves dropped because the ring was full
+ void hrc_fm_rx_stats(uint32_t *halves, uint32_t *dropped);
+-#else
+-static inline void hrc_fm_rx_attach(hrc7000_t *modem) { (void)modem; }
++#endif
++
++#if CONFIG_QCII
++// Point the Quick Call II decoder at this ring. Call once from the modem glue, before the radio task listens.
++void qcii_fm_bind(void);
++// The board's receive routing while the decoder reads (optional, from the radio init): true before the tap starts,
++// false after it stops. A board whose speaker path takes the FM audio off the modem's input while the squelch is
++// open keeps it there meanwhile, or a page on a channel that plays its audio is never heard by the decoder.
++void hrc_fm_rx_listen(void (*route)(bool on));
+ #endif
+ 
+ #endif
