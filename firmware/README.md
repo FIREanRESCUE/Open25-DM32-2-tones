@@ -8,7 +8,7 @@ the stock Baofeng DM-32UV DMR CPS, version 1.45
 ([Baofeng_DM-32UV_CPS_v1.45.zip](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip)).
 The firmware updater is under **Tools** in that program. Select this file there.
 
-SHA-256: `6df117853c851f1a9cbb9abcc871b4395afbcd2f881e1ecf52a04d1e54851614`
+SHA-256: `139392a1900870377892189bd4c649c17a8e264b580710a5fac61c3e3d9608d3`
 
 Size: 997,124 bytes
 

@@ -1079,7 +1079,7 @@ diff -ruN qcii-patch-before/core/radio/qcii.h qcii-patch-after/core/radio/qcii.h
 +#endif
 diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/radio_sm.c
 --- qcii-patch-before/core/radio/radio_sm.c	2026-12-05 00:49:42.000000000 +0000
-+++ qcii-patch-after/core/radio/radio_sm.c	2026-12-05 00:52:51.005056086 +0000
++++ qcii-patch-after/core/radio/radio_sm.c	2026-12-05 00:59:29.711362190 +0000
 @@ -12,6 +12,9 @@
  #include "radio/tones.h"
  #include "settings/settings.h"
@@ -1105,7 +1105,23 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
  static const uint32_t vfo_start_hz[] = { 146520000, 145500000, 446000000, 433500000 };
  
  // Used ahead of their definitions by the emergency and trunking code
-@@ -1766,6 +1777,9 @@
+@@ -808,7 +819,14 @@
+ {
+ 	bool tx = sm->view.state == RS_TX;
+ 	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch);
+-	bool open = !tx && fm && !sm->view.am_unavailable && (sm->view.monitor || sm->view.state == RS_RX || (sm->view.state == RS_TX_DENIED && sm->deny_rx));
++	bool page_gate = false;
++#if CONFIG_QCII
++	page_gate = page_gates_audio(sm);
++#endif
++	// Monitor overrides; Selective call stays muted until a programmed tone matches (page_gates_audio)
++	bool open = !tx && fm && !sm->view.am_unavailable && (sm->view.monitor ||
++		(sm->view.state == RS_TX_DENIED && sm->deny_rx) ||
++		(sm->view.state == RS_RX && !page_gate));
+ #if CONFIG_APRS_RX && CONFIG_DUAL_WATCH
+ 	if (open && aprs_dual_packet(sm, sm->led_now) != APRS_RX_PACKET_NONE)
+ 		open = false;
+@@ -1766,6 +1784,9 @@
  
  static bool key_tx(const radio_sm_t *sm, uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tone)
  {
@@ -1115,7 +1131,7 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
  	return !board_manual_fm_tx_only(hz) && key_rf(sm, hz, bw, power, tone);
  }
  
-@@ -5719,7 +5733,11 @@
+@@ -5719,7 +5740,11 @@
  		return;
  	}
  #endif
@@ -1128,7 +1144,7 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
  	bool dmr = sm->view.ch.mode == RADIO_MODE_DMR;
  	bool air = air_mode(sm->view.ch.mode);
  	bool carrier = scan_carrier_heard(sm, st, now_ms);
-@@ -9348,7 +9366,10 @@
+@@ -9348,7 +9373,10 @@
  	sm->view.volume_step = RADIO_VOLUME_DEFAULT;
  	sm->base_squelch = RADIO_SQUELCH_DEFAULT;
  	sm->view.squelch = RADIO_SQUELCH_DEFAULT;
@@ -1140,7 +1156,7 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
  #if CONFIG_DMR
  	sm->dmr_killed = (st.t3_kill & SETTINGS_T3_KILLED) != 0;	// a kill holds in a build without trunking too
  	sm->view.dmr.killed = sm->dmr_killed;
-@@ -11805,6 +11826,9 @@
+@@ -11805,6 +11833,9 @@
  
  void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
  {
@@ -1150,7 +1166,7 @@ diff -ruN qcii-patch-before/core/radio/radio_sm.c qcii-patch-after/core/radio/ra
  #if CONFIG_MONITOR_SCAN
  	if (sm->monitor_session.owns_rx) {
  		sm->led_now = now_ms;
-@@ -12252,3 +12276,114 @@
+@@ -12252,3 +12283,114 @@
  	satellite_apply_pending(sm, now_ms);
  #endif
  }
@@ -1335,7 +1351,7 @@ diff -ruN qcii-patch-before/core/settings/settings.h qcii-patch-after/core/setti
  // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
 diff -ruN qcii-patch-before/core/ui/ui_menus.c qcii-patch-after/core/ui/ui_menus.c
 --- qcii-patch-before/core/ui/ui_menus.c	2026-12-05 00:49:42.000000000 +0000
-+++ qcii-patch-after/core/ui/ui_menus.c	2026-12-05 00:53:57.194073240 +0000
++++ qcii-patch-after/core/ui/ui_menus.c	2026-12-05 00:59:28.707363684 +0000
 @@ -6,6 +6,7 @@
  // picker, information pages and the one confirmation (factory reset, P7).
  #include <stddef.h>
@@ -1382,16 +1398,16 @@ diff -ruN qcii-patch-before/core/ui/ui_menus.c qcii-patch-after/core/ui/ui_menus
  	};
  	uint16_t i = tools_row(row);
  	if (i >= T_COUNT)
-@@ -7979,6 +7988,9 @@
- 	case T_ZONE_OFFER: ui_push(SCR_OFFER, 0); break;
+@@ -7980,6 +7989,9 @@
  #if CONFIG_SATELLITE_TLE
  	case T_SATELLITE: ui_push(SCR_SATELLITE_PASSES, 0); break;
+ #endif
 +#if CONFIG_QCII
 +	case T_PAGE: ui_push(SCR_PAGE, 0); break;
 +#endif
- #endif
  	default: break;
  	}
+ }
 @@ -10532,11 +10544,376 @@
  };
  #endif
