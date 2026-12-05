@@ -49,17 +49,19 @@ this repository, with the radio turned on normally.
 
 **What you need**
 
-- [`firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin).
-  SHA-256 `035d554f202388a55cbc7aa12ce8588eadba7c91ccd21e47c993f46fa4f84103`
-  (997,124 bytes). It includes the DMR voice codec from Baofeng's published
-  DM-32UV stock firmware.
+- [`firmware/open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin`](firmware/open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin).
+  SHA-256 `6df117853c851f1a9cbb9abcc871b4395afbcd2f881e1ecf52a04d1e54851614`
+  (997,124 bytes). Fire page and scan on the DM32-nxdn-p25 base (where DMR
+  repeater wake/reply works), with the DMR voice codec from Baofeng stock
+  L01.048. See [firmware/README.md](firmware/README.md) and
+  [vendor/dm32-nxdn-p25/FIRE_PAGE_PORT.md](vendor/dm32-nxdn-p25/FIRE_PAGE_PORT.md).
 - [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
 - The radio's USB programming cable in the K1 jack (the USB-C socket only charges).
 
 **Steps**
 
 1. Install and open Baofeng DM-32UV CPS v1.45. Choose **Tools**, then the
-   firmware updater, and select `open25-classic-two-tone-2026-12-04-BFUV32.bin`.
+   firmware updater, and select `open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin`.
 2. Turn the radio **off**. Hold **PTT** and the **side key below PTT** (SK1), then
    turn the radio **on** while holding both. A steady green light means update
    mode. Connect the programming cable.
@@ -183,7 +185,7 @@ released r14, use the `classic-0.1.0-rc1-r14` tag.
 
 For **this repository**, follow [Install this firmware](#install-this-firmware)
 above. The file to write is
-[`firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin`](firmware/open25-classic-two-tone-2026-12-04-BFUV32.bin),
+[`firmware/open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin`](firmware/open25-nxdn-p25-qcii-2026-12-04-BFUV32.bin),
 using the firmware updater under **Tools** in
 [Baofeng DM-32UV CPS v1.45](https://baofeng.s3.amazonaws.com/Baofeng_DM-32UV_CPS_v1.45.zip).
 Then program
